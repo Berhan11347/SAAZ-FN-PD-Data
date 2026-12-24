@@ -19,10 +19,10 @@ import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"
 import * as F from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // 1) Paste your Firebase web config here
-const config={apiKey:"PASTE",authDomain:"PASTE",projectId:"PASTE",appId:"PASTE"};
+const config={apiKey:"AIzaSyAWFTFERPo-7nYyOYZgI_9jmZ2G1SSZ7d8",authDomain:"saaz-fn-pd-data.firebaseapp.com",projectId:"saaz-fn-pd-data",appId:"1:252164792765:web:7638178ab5bfb57386f2d4"};
 
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-if(config.apiKey==="PASTE"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
+if(config.apiKey==="AIzaSyAWFTFERPo-7nYyOYZgI_9jmZ2G1SSZ7d8"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
 const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
 let me,role,sheets=[],data={},users=[],view='Report',subs=[],q='';
 const canEdit=()=>role==='editor'||role==='admin';
