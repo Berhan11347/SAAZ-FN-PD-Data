@@ -130,7 +130,8 @@ document.addEventListener('input',e=>{if(e.target.id!=='q')return;q=e.target.val
 A.onAuthStateChanged(auth,async u=>{subs.forEach(f=>f());subs=[];sheets=[];data={};me=u;role=null;$('#nav').innerHTML='';$('#out').hidden=!u;$('#who').textContent=u?.email||'';
  const m=$('#main');
  if(!u){m.innerHTML='<p><input id="em" type="email" placeholder="Email"> <input id="pw" type="password" placeholder="Password"></p><button class="p" data-a="in">Sign in</button> <button data-a="up">Register</button> <button data-a="reset">Forgot password</button>';return}
- if(!u.emailVerified){m.textContent='Verify your email using the link we sent, then reload.';return}
+ if(!u.emailVerified){m.innerHTML=`<p>Verify ${esc(u.email)} using the emailed link (check Spam), then sign out and sign in again.</p><button class="p" id="re">Resend verification email</button>`;
+  $('#re').onclick=()=>A.sendEmailVerification(u).then(()=>alert('Sent to '+u.email),x=>alert(x.message));return}
  try{await u.getIdToken(true);const ref=F.doc(db,'users',u.uid);let d=await F.getDoc(ref);
   if(!d.exists()){await F.setDoc(ref,{email:u.email,role:'pending'});d=await F.getDoc(ref)}
   role=d.data().role;
