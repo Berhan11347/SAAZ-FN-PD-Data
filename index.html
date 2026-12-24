@@ -1,0 +1,140 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAAZ FN P&D Tasks</title>
+<style>
+:root{--g:#6a9f1f;--bg:#fff;--fg:#1b2118;--l:#ccd5c4;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141812;--fg:#e8eee2;--l:#3a4432}}
+body{font:14px system-ui,sans-serif;margin:0;background:var(--bg);color:var(--fg)}
+header,nav,main{padding:8px 16px}header{border-bottom:4px solid var(--g);display:flex;gap:8px;flex-wrap:wrap;align-items:center}h1{font-size:17px;margin:0 auto 0 0}
+button,input,select{font:inherit;padding:6px 9px;border:1px solid var(--l);border-radius:5px;background:var(--bg);color:var(--fg)}button{cursor:pointer}.p{background:var(--g);color:#fff}
+nav{display:flex;gap:4px;overflow-x:auto}nav button{white-space:nowrap}
+.w{overflow:auto;max-height:70vh}table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--l);padding:4px 7px;text-align:left;max-width:260px}th{position:sticky;top:0;background:var(--g);color:#fff}
+dialog{background:var(--bg);color:var(--fg);width:min(520px,90vw)}dialog label{display:block;margin:6px 0}dialog input{width:100%;box-sizing:border-box}
+@media print{header,nav,.no{display:none}.w{max-height:none}}
+</style>
+<header><h1>SAAZ FN Planning &amp; Design</h1><span id="who"></span><button id="out" hidden>Sign out</button></header>
+<nav id="nav"></nav><main id="main">Loading…</main><dialog id="dlg"></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import * as F from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// 1) Paste your Firebase web config here
+const config={apiKey:"PASTE",authDomain:"PASTE",projectId:"PASTE",appId:"PASTE"};
+
+const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+if(config.apiKey==="PASTE"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
+const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
+let me,role,sheets=[],data={},users=[],view='Report',subs=[],q='';
+const canEdit=()=>role==='editor'||role==='admin';
+
+const CATS=[['Damage',/damage/],['FTTH',/ftth|fttx/],['SLA / LAMBDA',/\bsla\b|lambda|leased/],['Tailored',/tailor/],['Rehabilitation',/rehab/],['Relocation',/relo(ca|ac)/],['New ODN Expansion',/odn|expansion/],['CSO ODN',/cso/],['Building ODN',/building/],['Hand Over',/hand ?over/],['Recovery',/recover/],['Up Link',/up ?link/],['Internal Cable',/internal (cable|ofc)/],['Migration',/migrat/],['Ring',/\bring\b/],['Testing',/test/],['Duct',/duct|\bmh\b/]];
+// specific names are checked before the general "ODN" rule
+const ORDER=[0,12,8,7,6,1,2,3,4,5,9,10,11,13,14,15,16];
+const match=s=>{s=String(s||'').toLowerCase();const i=ORDER.find(i=>CATS[i][1].test(s));return i==null?null:CATS[i][0]};
+const METRICS=[['Fiber m',/fiber.*(met|length)|cable.?(length|meter)/],['Copper m',/copper.*met/],['Copper pair',/pair/],['Poles',/pole/],['MH',/(no\.? ?of|number of) ?mh|mh in no/],['Duct km',/length of duct|duct.*km/],['LMT cost',/lmt cost|estamated cost|total cost/],['Capacity',/^(?!.*(card|avail|used|exist)).*capacity/]];
+const find=(h,...res)=>{for(const r of res){const i=h.findIndex(x=>r.test(String(x).toLowerCase().replace(/\s+/g,' ')));if(i>=0)return i}return -1};
+
+function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers,
+ type=find(h,/project type|task type|work order type/),st=find(h,/current status|worder status|^status/,/status/),
+ done=find(h,/complet\w* date|completion date|actual completed/,/maintained/),req=find(h,/request\w* date|arrival date|accept date|happen/,/date|time/),
+ name=find(h,/project desc|project name|task name|site name|customer ?name|cust_name/,/description|location|area/),
+ area=find(h,/specific area|^area|area_name|address|sub.?city/),ne=find(h,/ne name|ne information|\bne\b|olt|network element/),who=find(h,/planner|handler/),
+ m=METRICS.map(x=>find(h,x[1]));
+ return Object.values(data[s.id]||{}).map(r=>{const g=i=>i<0?'':r.c[i]??'';
+  return{source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:g(who),status:g(st),req:iso(g(req)),done:iso(g(done)),
+  ok:/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st)),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.name||t.ne)})}
+const iso=v=>/^\d{4}-\d\d-\d\d/.test(v)?String(v).slice(0,10):'';
+const day=d=>d.toLocaleDateString('en-CA');
+let period='week',anchor=day(new Date());
+function range(){const d=new Date(anchor+'T12:00');if(period==='all')return['0000','9999'];
+ if(period==='month')return[day(new Date(d.getFullYear(),d.getMonth(),1)),day(new Date(d.getFullYear(),d.getMonth()+1,0))];
+ d.setDate(d.getDate()-(d.getDay()+6)%7);const a=day(d);d.setDate(d.getDate()+6);return[a,day(d)]}
+
+const table=(h,rows,attr=()=>'')=>`<div class="w"><table><tr>${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr>${rows.map((r,i)=>`<tr ${attr(i)}>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+let report=[];
+function reportRows(){const[a,b]=range(),seen=new Set();
+ const list=tasks().filter(t=>{const k=[t.cat,t.name,t.ne].join('|').toLowerCase();if(seen.has(k))return false;seen.add(k);
+  return period==='all'||(t.ok?t.done>=a&&t.done<=b:!t.req||t.req<=b)});
+ const names=[...CATS.map(c=>c[0]),'Other'];
+ const out=names.map(n=>{const x=list.filter(t=>t.cat===n),ok=x.filter(t=>t.ok).length;return[n,...METRICS.map((_,i)=>+x.reduce((s,t)=>s+t.m[i],0).toFixed(2)),x.length,ok,x.length-ok]});
+ out.push(['TOTAL',...out[0].slice(1).map((_,i)=>+out.reduce((s,r)=>s+r[i+1],0).toFixed(2))]);
+ return[['Task',...METRICS.map(x=>x[0]),'Total','Completed','On hand'],...out]}
+
+function render(){
+ const tabs=['Report','All Tasks',...sheets.map(s=>s.name),...(role==='admin'?['Users','Import']:[])];
+ $('#nav').innerHTML=tabs.map(t=>`<button data-v="${esc(t)}" class="${t===view?'p':''}">${esc(t)}</button>`).join('');
+ const s=sheets.find(x=>x.name===view),m=$('#main'),has=r=>r.join(' ').toLowerCase().includes(q.toLowerCase());
+ const search=`<input id="q" placeholder="Search" value="${esc(q)}">`;
+ if(view==='Report'){report=reportRows();const[a,b]=range();
+  m.innerHTML=`<p class="no"><select id="per">${['week','month','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> <input type="date" id="anc" value="${anchor}"> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button></p><h2>${period==='week'?'Weekly':period==='month'?'Monthly':'Overall'} Performance Report ${period==='all'?'':a+' to '+b}</h2>${table(report[0],report.slice(1))}<p>Prepared by: ${esc(me.email)} · Checked by: ________ · Approved by: ________</p>`}
+ else if(view==='All Tasks'){const r=tasks().map(t=>[t.source,t.cat,t.name,t.area,t.ne,t.who,t.status,t.req,t.done]).filter(has);
+  m.innerHTML=search+table(['Sheet','Category','Task','Area','NE','Handler','Status','Requested','Completed'],r.slice(0,500))+`<small>${r.length} tasks (first 500 shown)</small>`}
+ else if(s){const r=Object.entries(data[s.id]||{}).sort((a,b)=>b[0].localeCompare(a[0])).filter(([,v])=>has(v.c));
+  m.innerHTML=`${canEdit()?'<button class="p" id="add">+ Add task</button> ':''}${search}${role==='admin'?` <label><input type="checkbox" id="rep" ${s.report?'checked':''}> Count in report</label>`:''}`+table(s.headers,r.slice(0,300).map(([,v])=>s.headers.map((_,i)=>v.c[i])),i=>`data-id="${r[i][0]}"`)+`<small>${r.length} rows (newest first, 300 shown). ${canEdit()?'Click a row to edit.':''}</small>`}
+ else if(view==='Users')m.innerHTML=table(['Email','Role'],[])+users.map(u=>`<p>${esc(u.email)} <select data-u="${u.id}">${['pending','viewer','editor','admin'].map(x=>`<option ${x===u.role?'selected':''}>${x}</option>`).join('')}</select></p>`).join('');
+ else if(view==='Import')m.innerHTML='<p>Load your workbook once. Importing a sheet again replaces its rows.</p><input type="file" id="file" accept=".xlsx"><p id="msg"></p>'}
+
+function form(s,id){const old=id?data[s.id][id].c:[];
+ $('#dlg').innerHTML=`<form method="dialog"><h3>${id?'Edit':'New'} – ${esc(s.name)}</h3>${s.headers.map((h,i)=>{const date=/date|time$/i.test(h)&&(!old[i]||iso(old[i])===old[i]);return`<label>${esc(h)}<input name="f${i}" type="${date?'date':'text'}" ${/status/i.test(h)?'list="st"':''} value="${esc(old[i])}"></label>`}).join('')}<datalist id="st"><option>Completed<option>On Progress<option>Survey Started<option>Under Installation<option>Waiting WO<option>Not Started</datalist><button class="p" value="ok">Save</button> <button value="no" formnovalidate>Cancel</button></form>`;
+ const d=$('#dlg');d.returnValue='';d.showModal();
+ d.onclose=async()=>{if(d.returnValue!=='ok')return;const c=s.headers.map((_,i)=>d.querySelector(`[name=f${i}]`).value.trim());if(!c.some(Boolean))return;
+  const rid=id||'z'+Date.now()+Math.random().toString(36).slice(2,6),chunk=id?data[s.id][id].k:'new';
+  try{await F.setDoc(F.doc(db,'sheets',s.id,'chunks',chunk),{r:{[rid]:{c,by:me.email}}},{merge:true})}catch(e){alert(e.message)}}}
+
+const KEY=/status|name|area|date|planner|handler|meter|length|pole|capacity|type|zone|contact|remark|customer|description/i;
+const SKIP=/staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
+const INREPORT=/task summary|damage|^ftth|reloac|rehab|recovery|handover|mh & duct|tailored|building|total odn|cctv|migration/i;
+async function importFile(file){const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});let order=0,done=[],skipped=[];
+ for(const[n,name]of wb.SheetNames.entries()){
+  if(wb.Workbook?.Sheets?.[n]?.Hidden||SKIP.test(name)){skipped.push(name);continue}
+  const a=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',blankrows:false});
+  const score=r=>r.filter(x=>typeof x==='string'&&KEY.test(x)).length;
+  let h=0;a.slice(0,8).forEach((r,i)=>{if(score(r)>score(a[h]))h=i});
+  if(!a.length||score(a[h])<3){skipped.push(name);continue}
+  const val=v=>v instanceof Date?(isNaN(v)?'':day(new Date(v.getTime()+432e5)).slice(0,10)):String(v).trim();
+  const width=Math.max(...a.slice(h).map(r=>r.reduce((w,x,i)=>x!==''?i+1:w,0)));
+  const headers=Array.from({length:width},(_,i)=>val(a[h][i]||(h?a[h-1][i]:'')||'')||'Column '+(i+1));
+  if(find(headers,/status/)<0)headers.push('Status');
+  // rows holding only a serial number are ignored
+  const rows=a.slice(h+1).map(r=>headers.map((_,i)=>val(r[i]??''))).filter(r=>r.filter(Boolean).length>2);
+  const id=name.trim().replace(/\//g,'-');$('#msg').textContent='Importing '+name+'…';
+  for(const d of(await F.getDocs(F.collection(db,'sheets',id,'chunks'))).docs)await F.deleteDoc(d.ref);
+  for(let i=0;i<rows.length;i+=150){const r={};rows.slice(i,i+150).forEach((c,j)=>r['r'+String(i+j).padStart(6,'0')]={c});await F.setDoc(F.doc(db,'sheets',id,'chunks','c'+i),{r})}
+  await F.setDoc(F.doc(db,'sheets',id),{name:name.trim(),headers,order:order++,report:INREPORT.test(name.trim())});done.push(name)}
+ $('#msg').textContent=`Imported: ${done.join(', ')}. Skipped: ${skipped.join(', ')}.`}
+
+function watch(){const listening={};
+ subs.push(F.onSnapshot(F.collection(db,'sheets'),snap=>{sheets=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.order-b.order);
+  for(const s of sheets)if(!listening[s.id]){listening[s.id]=1;subs.push(F.onSnapshot(F.collection(db,'sheets',s.id,'chunks'),c=>{const o={};c.forEach(d=>{for(const[k,v]of Object.entries(d.data().r||{}))o[k]={...v,k:d.id}});data[s.id]=o;if(view!=='Import'&&document.activeElement?.id!=='q')render()}))}
+  if(view!=='Import')render()}));
+ if(role==='admin')subs.push(F.onSnapshot(F.collection(db,'users'),s=>{users=s.docs.map(d=>({id:d.id,...d.data()}));if(view==='Users')render()}))}
+
+document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.name===view);
+ if(t.dataset.v){view=t.dataset.v;q='';render()}
+ else if(t.id==='out')A.signOut(auth);
+ else if(t.id==='add')form(s);
+ else if(t.id==='pr')print();
+ else if(t.id==='xl'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(report),'Report');XLSX.writeFile(wb,`SAAZ_${period}_${anchor}.xlsx`)}
+ else if(s&&canEdit()&&t.closest('tr[data-id]'))form(s,t.closest('tr').dataset.id);
+ else if(t.dataset.a){const em=$('#em').value.trim(),pw=$('#pw').value;
+  try{if(t.dataset.a==='in')await A.signInWithEmailAndPassword(auth,em,pw);
+   else if(t.dataset.a==='up'){const c=await A.createUserWithEmailAndPassword(auth,em,pw);await A.sendEmailVerification(c.user);alert('Check your email, open the link, then reload this page.')}
+   else{await A.sendPasswordResetEmail(auth,em);alert('Reset email sent.')}}catch(x){alert(x.message)}}});
+document.addEventListener('change',async e=>{const t=e.target;
+ if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
+ else if(t.id==='file')importFile(t.files[0]).catch(x=>$('#msg').textContent=x.message);
+ else if(t.id==='rep')F.updateDoc(F.doc(db,'sheets',sheets.find(x=>x.name===view).id),{report:t.checked});
+ else if(t.dataset.u)F.updateDoc(F.doc(db,'users',t.dataset.u),{role:t.value})});
+document.addEventListener('input',e=>{if(e.target.id!=='q')return;q=e.target.value;render();const i=$('#q');i.focus();i.setSelectionRange(q.length,q.length)});
+
+A.onAuthStateChanged(auth,async u=>{subs.forEach(f=>f());subs=[];sheets=[];data={};me=u;role=null;$('#nav').innerHTML='';$('#out').hidden=!u;$('#who').textContent=u?.email||'';
+ const m=$('#main');
+ if(!u){m.innerHTML='<p><input id="em" type="email" placeholder="Email"> <input id="pw" type="password" placeholder="Password"></p><button class="p" data-a="in">Sign in</button> <button data-a="up">Register</button> <button data-a="reset">Forgot password</button>';return}
+ if(!u.emailVerified){m.textContent='Verify your email using the link we sent, then reload.';return}
+ try{await u.getIdToken(true);const ref=F.doc(db,'users',u.uid);let d=await F.getDoc(ref);
+  if(!d.exists()){await F.setDoc(ref,{email:u.email,role:'pending'});d=await F.getDoc(ref)}
+  role=d.data().role;
+  try{await F.updateDoc(ref,{role:'admin'});role='admin'}catch{} // succeeds only for the owner email in the rules
+  if(role==='pending'){m.textContent='Waiting for the administrator to approve your access. Reload after approval.';return}
+  render();watch()}catch(x){m.textContent=x.message}});
+</script>

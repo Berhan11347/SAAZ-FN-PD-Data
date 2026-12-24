@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function ok() { return request.auth != null && request.auth.token.email_verified; }
+    // CHANGE THIS to your own email
+    function owner() { return ok() && request.auth.token.email == 'you@example.com'; }
+    function role() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role; }
+    function admin() { return owner() || (ok() && role() == 'admin'); }
+
+    match /users/{uid} {
+      allow read: if admin() || (ok() && request.auth.uid == uid);
+      allow create: if ok() && request.auth.uid == uid
+        && request.resource.data.role == 'pending'
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if admin();
+    }
+    match /sheets/{sheet} {
+      allow read: if admin() || (ok() && role() in ['viewer','editor']);
+      allow write: if admin();
+      match /chunks/{chunk} {
+        allow read: if admin() || (ok() && role() in ['viewer','editor']);
+        allow create, update: if admin() || (ok() && role() == 'editor');
+        allow delete: if admin();
+      }
+    }
+  }
+}
