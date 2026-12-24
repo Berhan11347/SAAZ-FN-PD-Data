@@ -30,7 +30,7 @@ const firebaseConfig = {
   measurementId: "G-6KCPZF57S9"
 };
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-if(config.apiKey==="AIzaSyAWFTFERPo-7nYyOYZgI_9jmZ2G1SSZ7d8"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
+if(config.apiKey==="PASTE"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
 const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
 let me,role,sheets=[],data={},users=[],view='Report',subs=[],q='';
 const canEdit=()=>role==='editor'||role==='admin';
