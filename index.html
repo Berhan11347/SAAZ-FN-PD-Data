@@ -36,7 +36,7 @@ const canEdit=()=>role==='editor'||role==='admin';
 const CATS=[['Damage',/damage/],['Building Network',/building/],['CSO ODN',/cso/],['New ODN',/odn|expansion/],['FTTH',/ftth|fttx/],['SLA / LAMBDA',/\bsla\b|lambda|leased/],['Tailored',/tailor/],['Rehabilitation',/rehab/],['Relocation',/relo(ca|ac)/],['Hand Over',/hand ?over/],['Recovery',/recover/],['Up Link & Ring',/up ?link|\bring\b/],['Migration',/migrat/],['Testing',/test/],['Duct',/duct|\bmh\b/]];
 const DISPLAY=['FTTH','Building Network','Damage','Relocation','SLA / LAMBDA','Tailored','Rehabilitation','New ODN','CSO ODN','Hand Over','Recovery','Up Link & Ring','Migration','Testing','Duct'];
 const match=s=>{s=String(s||'').toLowerCase();return CATS.find(c=>c[1].test(s))?.[0]||null};
-const METRICS=[['Fiber m',/fiber.*(met|length)|cable.?(length|meter)/],['Copper m',/copper.*met/],['Copper pair',/pair/],['Poles',/pole/],['MH',/(no\.? ?of|number of) ?mh|mh in no/],['Duct km',/length of duct|duct.*km/],['LMT cost',/lmt cost|estamated cost|total cost/],['Capacity',/^(?!.*(card|avail|used|exist)).*capacity/]];
+const METRICS=[['Fiber m',/fiber.*(met|length)|cable.?(length|meter)/],['Copper m',/copper.*met/],['Copper pair',/pair/],['Poles',/pole/],['MH',/(no\.? ?of|number of) ?mh|mh in no/],['Duct km',/length of duct|duct.*km/],['LMT cost',/lmt cost|estamated cost|total cost/],['Capacity',/^(?!.*(card|avail|used|exist)).*capacity|affected customers/]];
 const find=(h,...res)=>{for(const r of res){const i=h.findIndex(x=>r.test(String(x).toLowerCase().replace(/\s+/g,' ')));if(i>=0)return i}return -1};
 
 function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers,
@@ -44,13 +44,14 @@ function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers
  dc=h.map((x,i)=>/complet\w* date|completion date|maintained (time|date)/i.test(x)?i:-1).filter(i=>i>=0),rc=[/report\w* date|request\w* date|arrival date|accept date|happen/i,/date|create time/i].flatMap(re=>h.map((x,i)=>re.test(x)&&!dc.includes(i)&&!/delay/i.test(x)?i:-1).filter(i=>i>=0)),
  name=find(h,/project desc|project name|task name|site name|customer ?name|cust_name/,/description|location|area/),
  area=find(h,/specific area|^area|area_name|address|sub.?city/),ne=find(h,/ne name|ne information|\bne\b|olt|network element/),wc=h.map((x,i)=>/planner|handler/i.test(x)&&!/\bid\b|date|time|remark|phone|contact/i.test(x)?i:-1).filter(i=>i>=0),
+ nm=find(h,/not maintained/),log=/damage|relo(ca|ac)/i.test(s.name),
  m=METRICS.map(x=>find(h,x[1]));
  return Object.entries(data[s.id]||{}).map(([id,r])=>{const g=i=>i<0?'':r.c[i]??'';
   const first=a=>a.map(i=>iso(g(i))).find(Boolean)||'';return{key:s.id+'/'+id,source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:wc.map(i=>String(g(i)).trim()).find(Boolean)||'',status:g(st),req:first(rc),done:first(dc),has:r.c.filter(Boolean).length>2,
-  ok:/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st)),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.has)})}
+  ok:(log&&!g(st)&&!g(nm))||(/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st))),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.has&&(name<0?ne<0||t.ne:t.name))})}
 const iso=v=>{v=String(v??'').trim();let m=v.match(/^(\d{4})-(\d\d?)-(\d\d?)/),y,mo,d;if(m)[,y,mo,d]=m;else if(m=v.match(/^(\d\d?)[\/.-](\d\d?)[\/.-](\d{4})/)){[,d,mo,y]=m;if(mo>12)[d,mo]=[mo,d]}else return'';return mo>12||d>31?'':y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')};
 const day=d=>d.toLocaleDateString('en-CA');
-let period='week',anchor=day(new Date()),from=anchor,to=anchor;
+let period='all',anchor=day(new Date()),from=anchor,to=anchor;
 function range(){const d=new Date(anchor+'T12:00');if(period==='all')return['0000','9999'];if(period==='custom')return[from,to];
  if(period==='month')return[day(new Date(d.getFullYear(),d.getMonth(),1)),day(new Date(d.getFullYear(),d.getMonth()+1,0))];
  d.setDate(d.getDate()-(d.getDay()+6)%7);const a=day(d);d.setDate(d.getDate()+6);return[a,day(d)]}
@@ -78,12 +79,13 @@ function reportData(){const[a,b]=range();
   if(!/^[\d.+\-*\/() ]+$/.test(e))return'#ERR';try{return +Function('return '+e)().toFixed(2)}catch{return'#ERR'}};
  const rows=raw.map((r,i)=>r.map((x,c)=>({...x,v:val(i,c)})));
  const total=['TOTAL','Task count summary',...HEAD.slice(2).map((_,i)=>+rows.reduce((s,r)=>s+(+r[i+2].v||0),0).toFixed(2))];
- return{rows,total,a,b}}
+ const src={};for(const t of list){const o=src[t.source+'|'+t.cat]||=[t.source,t.cat,0,0,...METRICS.map(()=>0)];o[2]++;if(t.ok)o[3]++;t.m.forEach((v,i)=>o[4+i]=+(o[4+i]+v).toFixed(2))}
+ return{rows,total,a,b,src:Object.values(src)}}
 const fmt=(v,c,n)=>typeof v!=='number'?v:!v&&!n?'':c===8?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):String(v);
-function reportPage(){const{rows,total,a,b}=reportData(),adm=role==='admin';report=[HEAD,...rows.map(r=>r.map(x=>x.v)),total];
+function reportPage(){const{rows,total,a,b,src}=reportData(),adm=role==='admin';report=[HEAD,...rows.map(r=>r.map(x=>x.v)),total];
  const ed=(id,v,raw=v)=>adm?`<span contenteditable data-c="${esc(id)}" data-raw="${esc(raw)}" style="display:block;min-height:14px">${esc(v)}</span>`:esc(v);
  const txt=(k,d)=>ed(k,cfg.cells?.[k]??d);
- return `<p class="no"><select id="per">${['week','month','custom','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> ${period==='custom'?`From <input type="date" id="from" value="${from}"> To <input type="date" id="to" value="${to}">`:`<input type="date" id="anc" value="${anchor}">`} <small>${tasks().filter(t=>!t.req&&!t.done).length} rows have no readable date (counted only in "all")</small> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button></p>
+ return `<p class="no"><select id="per">${['week','month','custom','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> ${period==='custom'?`From <input type="date" id="from" value="${from}"> To <input type="date" id="to" value="${to}">`:`<input type="date" id="anc" value="${anchor}">`} <small>${tasks().filter(t=>!t.req&&!t.done).length} rows have no readable date (counted only in "all")</small> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button> <button id="tmp" class="p">Edit temporary copy</button></p>
  ${adm?`<details class="no" ${open?'open':''}><summary>Customize report rows and cells</summary>${allCats().map(n=>ck(!(cfg.hide||[]).includes(n),`data-h="${esc(n)}"`,n)).join('')}<br><button id="addr">+ Report row</button> <button id="rst">Reset edited cells</button><p>Click a cell to type a value or formula, e.g. =C1+C2 or =SUM(C1:C5). Columns are A–M, rows count from 1.</p></details>`:''}
  <div class="w"><div class="rp"><div class="top"><span>${logo}</span><span class="bar">SAAZ FN P &amp; D WEEKLY / Monthly PERFORMANCE REPORT</span></div>
  <div class="band">Bringing new possibilities</div>
@@ -91,7 +93,7 @@ function reportPage(){const{rows,total,a,b}=reportData(),adm=role==='admin';repo
  <div class="info"><span><b>Reporting ${period==='month'?'Month':period==='week'?'Week':'Period'}:</b> <u>${period==='all'?'All':a+' to '+b}</u></span><span><b>Prepared by:</b> ${txt('by',me.email)}</span></div>
  <table><tr><th class="bar" colspan="13">TASK SUMMARY</th></tr><tr>${HEAD.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map((x,c)=>`<td ${c===1?'style="min-width:240px"':''}>${ed(x.id,fmt(x.v,c,+r[10].v),x.raw)}</td>`).join('')}</tr>`).join('')}<tr class="tot">${total.map((v,c)=>`<td>${esc(fmt(v,c,1))}</td>`).join('')}</tr></table>
  <p class="bar" style="text-align:center">REMARKS / DATA VALIDATION</p><div class="rem">${txt('rem|'+a,'')}</div>
- <p style="display:flex;justify-content:space-between"><span>Prepared by: ${esc(cfg.cells?.by??me.email)}</span><span>Checked by: __________</span><span>Approved by: __________</span></p></div></div>`}
+ <p style="display:flex;justify-content:space-between"><span>Prepared by: ${esc(cfg.cells?.by??me.email)}</span><span>Checked by: __________</span><span>Approved by: __________</span></p></div></div><details class="no"><summary>Check figures by source sheet</summary>${table(['Sheet','Report row','Tasks','Completed',...METRICS.map(x=>x[0])],src)}</details>`}
 let open=false,pick=false,ui={},shown=[];
 const st=()=>ui[view]||={f:{},sort:null,g:'',v:'',p:false};
 function sheetRows(s,has){const u=st();let r=Object.entries(data[s.id]||{}).sort((a,b)=>b[0].localeCompare(a[0])).filter(([,x])=>has(x.c)&&Object.entries(u.f).every(([i,q])=>String(x.c[i]??'').toLowerCase().includes(q.toLowerCase())));
@@ -120,7 +122,16 @@ function summaryPage(has){const adm=role==='admin',COLS=['Sheet','Category','Tas
  const all=tasks(),list=all.filter(t=>(!sel||(sel.k==='status'?norm(t)===sel.x:person(t)===sel.x&&KIND[sel.y](t)))&&has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
  return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}${statusBlock(all)}<input id="q" placeholder="Search" value="${esc(q)}">
  <div class="w"><table><tr><th>Use</th>${show.map(i=>`<th>${COLS[i]}</th>`).join('')}</tr>${list.slice(0,500).map(t=>{const r=[t.source,t.cat,t.name,t.area,t.ne,t.who,t.status,t.req,t.done];return`<tr><td><input type="checkbox" data-t="${esc(t.key)}" ${off(t.key)?'':'checked'} ${adm?'':'disabled'}></td>${show.map(i=>`<td>${esc(r[i])}</td>`).join('')}</tr>`}).join('')}</table></div><small>${list.length} tasks (first 500 shown)</small>`}
-function render(){
+let temp=false,lastTr;
+function startTemp(){temp=true;const p=$('.rp');p.querySelectorAll('[data-c]').forEach(x=>{x.removeAttribute('data-c');x.removeAttribute('contenteditable')});p.contentEditable=true;p.style.outline='3px dashed #e8890c';
+ document.querySelectorAll('#main > .no, #main > details').forEach(x=>x.remove());
+ p.parentNode.insertAdjacentHTML('beforebegin','<p class="no"><b>Temporary copy – not saved.</b> <button id="tadd">+ Row</button> <button id="tdel">Delete row</button> <button id="tsum">Recalculate totals</button> <button id="txl">Export Excel</button> <button id="pr">Print / PDF</button> <button id="tend">Discard</button></p>')}
+function tempAction(id){const p=$('.rp'),tot=p.querySelector('tr.tot'),body=[...p.querySelectorAll('tr')].filter(r=>r!==tot&&r.querySelectorAll('td').length===13),num=x=>parseFloat(x.textContent.replace(/,/g,''))||0;
+ if(id==='tadd'){const h='<tr>'+'<td><br></td>'.repeat(13)+'</tr>';lastTr&&body.includes(lastTr)?lastTr.insertAdjacentHTML('afterend',h):tot.insertAdjacentHTML('beforebegin',h)}
+ else if(id==='tdel'){if(body.includes(lastTr))lastTr.remove();else alert('Click inside a task row first.')}
+ else if(id==='tsum'){for(let c=2;c<13;c++)tot.cells[c].textContent=+body.reduce((a,r)=>a+num(r.cells[c]),0).toFixed(2)}
+ else if(id==='txl'){const a=[...p.children].flatMap(e=>e.tagName==='TABLE'?[...e.rows].map(r=>[...r.cells].map(c=>c.innerText.trim())):e.innerText.split('\n').filter(Boolean).map(x=>[x]));const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(a),'Report');XLSX.writeFile(w,'SAAZ_custom_report.xlsx')}}
+function render(){if(temp&&view==='Report'&&$('.rp')?.isContentEditable)return;
  const tabs=['Report','Task Status',...sheets.map(s=>s.name),...(role==='admin'?['Users','Import']:[])];
  $('#nav').innerHTML=tabs.map(t=>`<button data-v="${esc(t)}" class="${t===view?'p':''}">${esc(t)}</button>`).join('');
  const s=sheets.find(x=>x.name===view),m=$('#main'),has=r=>r.join(' ').toLowerCase().includes(q.toLowerCase());
@@ -145,7 +156,7 @@ function form(s,id){const cols=s.headers.map((_,i)=>i).filter(i=>id||!(s.hidden|
 
 const KEY=/status|name|area|date|planner|handler|meter|length|pole|capacity|type|zone|contact|remark|customer|description/i;
 const SKIP=/^\s*task summary\s*$|staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
-const INREPORT=/task summary|damage|^ftth|reloac|rehab|recovery|handover|mh & duct|tailored|building|total odn|cctv|migration/i;
+const INREPORT=/manual sla|damage|^ftth|reloac|rehab|recovery|handover|mh & duct|tailored|building|total odn|cctv|migration/i;
 let step='reading the file';
 async function importFile(file){step='reading the file';const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});let order=0,done=[],skipped=[];
  for(const[n,name]of wb.SheetNames.entries()){
@@ -189,8 +200,10 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
  if(t.id==='rst'){if(confirm('Remove all typed values and formulas?')){cfg.cells={};saveCfg()}return}
  if(t.id==='incl'){cfg.off=[];saveCfg();return}
  if(t.tagName==='SUMMARY'){const d=t.parentNode;if(d.id==='pk')pick=!d.open;else open=!d.open;return}
+ if(temp){if(t.closest('.rp'))lastTr=t.closest('tr');if(t.id==='tend'){temp=false;$('#main').innerHTML='';render();return}if(/^t(add|del|sum|xl)$/.test(t.id)){tempAction(t.id);return}}
+ if(t.id==='tmp'){startTemp();return}
  const pk=t.closest('[data-k]');if(pk){sel=pk.dataset.k?{k:pk.dataset.k,x:pk.dataset.x,y:pk.dataset.y}:null;q='';render();$('#res').scrollIntoView();return}
- if(t.dataset.v){view=t.dataset.v;q='';render()}
+ if(t.dataset.v){temp=false;$('#main').innerHTML='';view=t.dataset.v;q='';render()}
  else if(t.id==='out')A.signOut(auth);
  else if(t.id==='add')form(s);
  else if(t.id==='pr')print();
