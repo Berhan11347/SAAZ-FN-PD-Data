@@ -128,15 +128,17 @@ function form(s,id){const cols=s.headers.map((_,i)=>i).filter(i=>id||!(s.hidden|
 const KEY=/status|name|area|date|planner|handler|meter|length|pole|capacity|type|zone|contact|remark|customer|description/i;
 const SKIP=/staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
 const INREPORT=/task summary|damage|^ftth|reloac|rehab|recovery|handover|mh & duct|tailored|building|total odn|cctv|migration/i;
-async function importFile(file){const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});let order=0,done=[],skipped=[];
+let step='reading the file';
+async function importFile(file){step='reading the file';const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});let order=0,done=[],skipped=[];
  for(const[n,name]of wb.SheetNames.entries()){
+  step='sheet '+name;
   if(wb.Workbook?.Sheets?.[n]?.Hidden||SKIP.test(name)){skipped.push(name);continue}
   const a=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',blankrows:false});
   const score=r=>r.filter(x=>typeof x==='string'&&KEY.test(x)).length;
   let h=0;a.slice(0,8).forEach((r,i)=>{if(score(r)>score(a[h]))h=i});
   if(!a.length||score(a[h])<3){skipped.push(name);continue}
   const val=v=>v instanceof Date?(isNaN(v)?'':day(new Date(v.getTime()+432e5)).slice(0,10)):String(v).trim();
-  const width=Math.max(...a.slice(h).map(r=>r.reduce((w,x,i)=>x!==''?i+1:w,0)));
+  const width=a.slice(h).reduce((m,r)=>Math.max(m,r.reduce((w,x,i)=>x!==''?i+1:w,0)),0);
   const headers=Array.from({length:width},(_,i)=>val(a[h][i]||(h?a[h-1][i]:'')||'')||'Column '+(i+1));
   if(find(headers,/status/)<0)headers.push('Status');
   // rows holding only a serial number are ignored
@@ -184,7 +186,7 @@ document.addEventListener('change',async e=>{const t=e.target;
  if(t.dataset.f){st().f[t.dataset.f]=t.value;render()}else if(t.id==='pg'||t.id==='ps'){st()[t.id==='pg'?'g':'v']=t.value;render()}
  else if((t.id==='from'||t.id==='to')&&t.value){t.id==='from'?from=t.value:to=t.value;render()}
  else if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
- else if(t.id==='file')importFile(t.files[0]).catch(x=>$('#msg').textContent=x.message);
+ else if(t.id==='file')importFile(t.files[0]).catch(x=>{console.error(x);$('#msg').textContent='Failed at '+step+': '+x.message});
  else if(t.id==='rep')F.updateDoc(F.doc(db,'sheets',sheets.find(x=>x.name===view).id),{report:t.checked});
  else if(t.dataset.h){open=true;flip('hide',t.dataset.h);saveCfg()}
  else if(t.dataset.col){pick=true;flip('cols',t.dataset.col);saveCfg()}
