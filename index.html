@@ -43,10 +43,10 @@ function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers
  type=find(h,/project type|task type|work order type/),st=find(h,/current status|worder status|^status/,/status/),
  dc=h.map((x,i)=>/complet\w* date|completion date|maintained (time|date)/i.test(x)?i:-1).filter(i=>i>=0),rc=[/report\w* date|request\w* date|arrival date|accept date|happen/i,/date|create time/i].flatMap(re=>h.map((x,i)=>re.test(x)&&!dc.includes(i)&&!/delay/i.test(x)?i:-1).filter(i=>i>=0)),
  name=find(h,/project desc|project name|task name|site name|customer ?name|cust_name/,/description|location|area/),
- area=find(h,/specific area|^area|area_name|address|sub.?city/),ne=find(h,/ne name|ne information|\bne\b|olt|network element/),who=find(h,/planner|handler/),
+ area=find(h,/specific area|^area|area_name|address|sub.?city/),ne=find(h,/ne name|ne information|\bne\b|olt|network element/),wc=h.map((x,i)=>/planner|handler/i.test(x)&&!/\bid\b|date|time|remark|phone|contact/i.test(x)?i:-1).filter(i=>i>=0),
  m=METRICS.map(x=>find(h,x[1]));
  return Object.entries(data[s.id]||{}).map(([id,r])=>{const g=i=>i<0?'':r.c[i]??'';
-  const first=a=>a.map(i=>iso(g(i))).find(Boolean)||'';return{key:s.id+'/'+id,source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:g(who),status:g(st),req:first(rc),done:first(dc),has:r.c.filter(Boolean).length>2,
+  const first=a=>a.map(i=>iso(g(i))).find(Boolean)||'';return{key:s.id+'/'+id,source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:wc.map(i=>String(g(i)).trim()).find(Boolean)||'',status:g(st),req:first(rc),done:first(dc),has:r.c.filter(Boolean).length>2,
   ok:/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st)),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.has)})}
 const iso=v=>{v=String(v??'').trim();let m=v.match(/^(\d{4})-(\d\d?)-(\d\d?)/),y,mo,d;if(m)[,y,mo,d]=m;else if(m=v.match(/^(\d\d?)[\/.-](\d\d?)[\/.-](\d{4})/)){[,d,mo,y]=m;if(mo>12)[d,mo]=[mo,d]}else return'';return mo>12||d>31?'':y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')};
 const day=d=>d.toLocaleDateString('en-CA');
@@ -100,17 +100,33 @@ function pivot(s,r){const u=st(),opt=(sel,first)=>`<option value="">${first}</op
  const o={};if(u.g!=='')for(const[,x]of r){const k=x.c[u.g]||'(blank)';o[k]||=[0,0];o[k][0]++;o[k][1]+=parseFloat(String(x.c[u.v]??'').replace(/,/g,''))||0}
  return `<details id="pv" ${u.p?'open':''}><summary>Pivot table</summary>Group by <select id="pg">${opt(u.g,'choose')}</select> Sum <select id="ps">${opt(u.v,'count only')}</select>${u.g!==''?table(['Group','Count',...(u.v!==''?['Sum']:[])],Object.entries(o).map(([k,[n,t]])=>[k,n,...(u.v!==''?[+t.toFixed(2)]:[])])):''}</details>`}
 
+let sel=null,late=30;
+const norm=t=>{const x=t.status.toLowerCase().replace(/\s+/g,' ').trim();
+ if(!x)return t.done?'Completed':'No status';if(t.ok)return'Completed';
+ for(const[re,n]of[[/not.?start/,'Not Started'],[/survey.*start/,'Survey Started'],[/under.?install/,'Under Installation'],[/wait.*(wo\b|work ?order)/,'Waiting WO'],[/progress/,'On Progress']])if(re.test(x))return n;
+ return x.replace(/\b\w/g,c=>c.toUpperCase())};
+const person=t=>t.who?t.who.toLowerCase().replace(/\s+/g,' ').replace(/\b\w/g,c=>c.toUpperCase()):'Unassigned';
+const isDone=t=>norm(t)==='Completed'||!!t.done;
+const isLate=t=>!isDone(t)&&(/delay/i.test(t.status)||(!!t.req&&(Date.now()-new Date(t.req))/864e5>late));
+const KIND={total:()=>true,done:isDone,hand:t=>!isDone(t),late:isLate};
+function statusBlock(all){const count={},w={};
+ for(const t of all){const k=norm(t);count[k]=(count[k]||0)+1;const p=w[person(t)]||={total:0,done:0,hand:0,late:0};for(const x in KIND)if(KIND[x](t))p[x]++}
+ const btn=(k,x,y,label)=>`<button data-k="${k}" data-x="${esc(x)}" data-y="${y}" class="${sel&&sel.k===k&&sel.x===x&&sel.y===y?'p':''}">${label}</button>`;
+ return `<h3>Task status (all dates)</h3><p>${Object.entries(count).sort((a,b)=>b[1]-a[1]).map(([k,n])=>btn('status',k,'total',esc(k)+': <b>'+n+'</b>')).join(' ')}</p>
+ <h3>Planner / Handler workload</h3><p>Delayed: open for more than <input id="late" type="number" min="1" value="${late}" style="width:70px"> days, or status says delayed.</p>
+ <div class="w"><table><tr><th>Planner / Handler</th><th>Total</th><th>Completed</th><th>On hand</th><th>Delayed</th></tr>${Object.entries(w).sort((a,b)=>b[1].hand-a[1].hand).map(([n,p])=>`<tr><td>${esc(n)}</td>${Object.keys(KIND).map(x=>`<td>${btn('who',n,x,p[x])}</td>`).join('')}</tr>`).join('')}</table></div>
+ <h3 id="res">${sel?esc(sel.x)+(sel.k==='who'?' – '+{total:'all',done:'completed',hand:'on hand',late:'delayed'}[sel.y]:'')+' <button data-k="">Show all</button>':'All tasks'}</h3>`}
 function summaryPage(has){const adm=role==='admin',COLS=['Sheet','Category','Task','Area','NE','Handler','Status','Requested','Completed'];
- const list=tasks().filter(t=>has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
- return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}<input id="q" placeholder="Search" value="${esc(q)}">
+ const all=tasks(),list=all.filter(t=>(!sel||(sel.k==='status'?norm(t)===sel.x:person(t)===sel.x&&KIND[sel.y](t)))&&has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
+ return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}${statusBlock(all)}<input id="q" placeholder="Search" value="${esc(q)}">
  <div class="w"><table><tr><th>Use</th>${show.map(i=>`<th>${COLS[i]}</th>`).join('')}</tr>${list.slice(0,500).map(t=>{const r=[t.source,t.cat,t.name,t.area,t.ne,t.who,t.status,t.req,t.done];return`<tr><td><input type="checkbox" data-t="${esc(t.key)}" ${off(t.key)?'':'checked'} ${adm?'':'disabled'}></td>${show.map(i=>`<td>${esc(r[i])}</td>`).join('')}</tr>`}).join('')}</table></div><small>${list.length} tasks (first 500 shown)</small>`}
 function render(){
- const tabs=['Report','Task Summary',...sheets.map(s=>s.name),...(role==='admin'?['Users','Import']:[])];
+ const tabs=['Report','Task Status',...sheets.map(s=>s.name),...(role==='admin'?['Users','Import']:[])];
  $('#nav').innerHTML=tabs.map(t=>`<button data-v="${esc(t)}" class="${t===view?'p':''}">${esc(t)}</button>`).join('');
  const s=sheets.find(x=>x.name===view),m=$('#main'),has=r=>r.join(' ').toLowerCase().includes(q.toLowerCase());
  const search=`<input id="q" placeholder="Search" value="${esc(q)}">`;
  if(view==='Report')m.innerHTML=reportPage();
- else if(view==='Task Summary')m.innerHTML=summaryPage(has);
+ else if(view==='Task Status')m.innerHTML=summaryPage(has);
  else if(s){const u=st(),r=sheetRows(s,has),cols=s.headers.map((_,i)=>i).filter(i=>!(s.hidden||[]).includes(i));
   m.innerHTML=`${canEdit()?'<button class="p" id="add">+ Add task</button> ':''}${search} <button id="clr">Clear filters</button> <button id="xs">Export view</button>${role==='admin'?` <button id="addc">+ Column</button> <button id="rens">Rename sheet</button> <button id="dels">Delete sheet</button><details><summary>Columns (tick to show, ✎ to rename)</summary>${s.headers.map((h,i)=>ck(!(s.hidden||[]).includes(i),`data-hc="${i}"`,h)+`<button data-rc="${i}">✎</button> `).join('')}</details>`:''}${pivot(s,r)}<div class="w"><table><tr>${canEdit()?'<th></th>':''}${cols.map(i=>`<th data-sort="${i}" style="cursor:pointer">${esc(s.headers[i])} ${u.sort?.[0]===i?(u.sort[1]>0?'▲':'▼'):'↕'}</th>`).join('')}</tr><tr>${canEdit()?'<td></td>':''}${cols.map(i=>`<td><input data-f="${i}" size="8" placeholder="Filter" value="${esc(u.f[i])}"></td>`).join('')}</tr>${r.slice(0,300).map(([id,v])=>`<tr data-id="${id}">${canEdit()?`<td><button data-del="${id}">Delete</button></td>`:''}${cols.map(i=>`<td>${esc(v.c[i])}</td>`).join('')}</tr>`).join('')}</table></div><small>${r.length} rows (newest first, 300 shown). ${canEdit()?'Click a row to edit.':''}</small>`}
  else if(view==='Users')m.innerHTML=table(['Email','Role'],[])+users.map(u=>`<p>${esc(u.email)} <select data-u="${u.id}">${['pending','viewer','editor','admin'].map(x=>`<option ${x===u.role?'selected':''}>${x}</option>`).join('')}</select></p>`).join('');
@@ -128,7 +144,7 @@ function form(s,id){const cols=s.headers.map((_,i)=>i).filter(i=>id||!(s.hidden|
  d.showModal()}
 
 const KEY=/status|name|area|date|planner|handler|meter|length|pole|capacity|type|zone|contact|remark|customer|description/i;
-const SKIP=/staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
+const SKIP=/^\s*task summary\s*$|staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
 const INREPORT=/task summary|damage|^ftth|reloac|rehab|recovery|handover|mh & duct|tailored|building|total odn|cctv|migration/i;
 let step='reading the file';
 async function importFile(file){step='reading the file';const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});let order=0,done=[],skipped=[];
@@ -152,7 +168,7 @@ async function importFile(file){step='reading the file';const wb=XLSX.read(await
  $('#msg').textContent=`Imported: ${done.join(', ')}. Skipped: ${skipped.join(', ')}.`}
 
 function watch(){const listening={};
- subs.push(F.onSnapshot(F.collection(db,'sheets'),snap=>{cfg=snap.docs.find(d=>d.id==='_config')?.data()||{};sheets=snap.docs.filter(d=>d.id!=='_config').map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.order-b.order);
+ subs.push(F.onSnapshot(F.collection(db,'sheets'),snap=>{cfg=snap.docs.find(d=>d.id==='_config')?.data()||{};sheets=snap.docs.filter(d=>d.id!=='_config'&&!/^task summary$/i.test(d.data().name.trim())).map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.order-b.order);
   for(const s of sheets)if(!listening[s.id]){listening[s.id]=1;subs.push(F.onSnapshot(F.collection(db,'sheets',s.id,'chunks'),c=>{const o={};c.forEach(d=>{for(const[k,v]of Object.entries(d.data().r||{}))o[k]={...v,k:d.id}});data[s.id]=o;if(view!=='Import'&&document.activeElement?.id!=='q'&&!document.activeElement?.isContentEditable)render()}))}
   if(view!=='Import'&&!document.activeElement?.isContentEditable)render()}));
  if(role==='admin')subs.push(F.onSnapshot(F.collection(db,'users'),s=>{users=s.docs.map(d=>({id:d.id,...d.data()}));if(view==='Users')render()}))}
@@ -173,6 +189,7 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
  if(t.id==='rst'){if(confirm('Remove all typed values and formulas?')){cfg.cells={};saveCfg()}return}
  if(t.id==='incl'){cfg.off=[];saveCfg();return}
  if(t.tagName==='SUMMARY'){const d=t.parentNode;if(d.id==='pk')pick=!d.open;else open=!d.open;return}
+ const pk=t.closest('[data-k]');if(pk){sel=pk.dataset.k?{k:pk.dataset.k,x:pk.dataset.x,y:pk.dataset.y}:null;q='';render();$('#res').scrollIntoView();return}
  if(t.dataset.v){view=t.dataset.v;q='';render()}
  else if(t.id==='out')A.signOut(auth);
  else if(t.id==='add')form(s);
@@ -187,6 +204,7 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
 document.addEventListener('change',async e=>{const t=e.target;
  if(t.dataset.f){st().f[t.dataset.f]=t.value;render()}else if(t.id==='pg'||t.id==='ps'){st()[t.id==='pg'?'g':'v']=t.value;render()}
  else if((t.id==='from'||t.id==='to')&&t.value){t.id==='from'?from=t.value:to=t.value;render()}
+ else if(t.id==='late'){late=+t.value||30;render()}
  else if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
  else if(t.id==='file')importFile(t.files[0]).catch(x=>{console.error(x);$('#msg').textContent='Failed at '+step+': '+x.message});
  else if(t.id==='rep')F.updateDoc(F.doc(db,'sheets',sheets.find(x=>x.name===view).id),{report:t.checked});
