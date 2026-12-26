@@ -29,6 +29,8 @@ const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"]/g,c=>(
 if(config.apiKey==="PASTE"){$('#main').textContent='Setup needed: paste your Firebase config into index.html (see README).';throw 0}
 const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
 let cfg={},me,role,sheets=[],data={},users=[],view='Report',subs=[],q='';
+const PH='@phone.saaz-fn-pd-data.firebaseapp.com';
+const toId=v=>{let n=v.replace(/[\s+-]/g,'');if(!/^\d{9,13}$/.test(n))return v.trim().toLowerCase();if(/^0\d{9}$/.test(n))n='251'+n.slice(1);else if(n.length===9)n='251'+n;return n+PH};
 const canEdit=()=>role==='editor'||role==='admin';
 
 const CATS=[['Damage',/damage/],['FTTH',/ftth|fttx/],['SLA / LAMBDA',/\bsla\b|lambda|leased/],['Tailored',/tailor/],['Rehabilitation',/rehab/],['Relocation',/relo(ca|ac)/],['New ODN Expansion',/odn|expansion/],['CSO ODN',/cso/],['Building ODN',/building/],['Hand Over',/hand ?over/],['Recovery',/recover/],['Up Link',/up ?link/],['Internal Cable',/internal (cable|ofc)/],['Migration',/migrat/],['Ring',/\bring\b/],['Testing',/test/],['Duct',/duct|\bmh\b/]];
@@ -40,17 +42,17 @@ const find=(h,...res)=>{for(const r of res){const i=h.findIndex(x=>r.test(String
 
 function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers,
  type=find(h,/project type|task type|work order type/),st=find(h,/current status|worder status|^status/,/status/),
- done=find(h,/complet\w* date|completion date|actual completed/,/maintained/),req=find(h,/request\w* date|arrival date|accept date|happen/,/date|time/),
+ dc=h.map((x,i)=>/complet\w* date|completion date|maintained (time|date)/i.test(x)?i:-1).filter(i=>i>=0),rc=[/report\w* date|request\w* date|arrival date|accept date|happen/i,/date|create time/i].flatMap(re=>h.map((x,i)=>re.test(x)&&!dc.includes(i)&&!/delay/i.test(x)?i:-1).filter(i=>i>=0)),
  name=find(h,/project desc|project name|task name|site name|customer ?name|cust_name/,/description|location|area/),
  area=find(h,/specific area|^area|area_name|address|sub.?city/),ne=find(h,/ne name|ne information|\bne\b|olt|network element/),who=find(h,/planner|handler/),
  m=METRICS.map(x=>find(h,x[1]));
  return Object.entries(data[s.id]||{}).map(([id,r])=>{const g=i=>i<0?'':r.c[i]??'';
-  return{key:s.id+'/'+id,source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:g(who),status:g(st),req:iso(g(req)),done:iso(g(done)),
-  ok:/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st)),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.name||t.ne)})}
-const iso=v=>/^\d{4}-\d\d-\d\d/.test(v)?String(v).slice(0,10):'';
+  const first=a=>a.map(i=>iso(g(i))).find(Boolean)||'';return{key:s.id+'/'+id,source:s.name,cat:match(/total/i.test(s.name)?'':s.name)||match(g(type))||match(s.name)||'Other',name:g(name),area:g(area),ne:g(ne),who:g(who),status:g(st),req:first(rc),done:first(dc),has:r.c.filter(Boolean).length>2,
+  ok:/(?<!in)compl[e]?t/i.test(g(st))&&!/not compl/i.test(g(st)),m:m.map(i=>parseFloat(String(g(i)).replace(/,/g,''))||0)}}).filter(t=>t.has)})}
+const iso=v=>{v=String(v??'').trim();let m=v.match(/^(\d{4})-(\d\d?)-(\d\d?)/),y,mo,d;if(m)[,y,mo,d]=m;else if(m=v.match(/^(\d\d?)[\/.-](\d\d?)[\/.-](\d{4})/)){[,d,mo,y]=m;if(mo>12)[d,mo]=[mo,d]}else return'';return mo>12||d>31?'':y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')};
 const day=d=>d.toLocaleDateString('en-CA');
-let period='week',anchor=day(new Date());
-function range(){const d=new Date(anchor+'T12:00');if(period==='all')return['0000','9999'];
+let period='week',anchor=day(new Date()),from=anchor,to=anchor;
+function range(){const d=new Date(anchor+'T12:00');if(period==='all')return['0000','9999'];if(period==='custom')return[from,to];
  if(period==='month')return[day(new Date(d.getFullYear(),d.getMonth(),1)),day(new Date(d.getFullYear(),d.getMonth()+1,0))];
  d.setDate(d.getDate()-(d.getDay()+6)%7);const a=day(d);d.setDate(d.getDate()+6);return[a,day(d)]}
 
@@ -64,11 +66,11 @@ const off=k=>(cfg.off||[]).includes(k),allCats=()=>[...CATS.map(c=>c[0]),'Other'
 const saveCfg=()=>F.setDoc(F.doc(db,'sheets','_config'),cfg).catch(e=>alert(e.message));
 const flip=(k,v)=>{const x=new Set(cfg[k]||[]);x.has(v)?x.delete(v):x.add(v);cfg[k]=[...x]};
 const ck=(on,attr,label)=>`<label><input type="checkbox" ${on?'checked':''} ${attr}> ${esc(label)}</label>`;
-function reportData(){const[a,b]=range(),seen=new Set();
- const list=tasks().filter(t=>{if(off(t.key))return false;const k=[t.cat,t.name,t.ne].join('|').toLowerCase();if(seen.has(k))return false;seen.add(k);
-  return period==='all'||(t.ok?t.done>=a&&t.done<=b:!t.req||t.req<=b)});
+function reportData(){const[a,b]=range();
+ const inR=d=>d&&d>=a&&d<=b;
+ const list=tasks().filter(t=>!off(t.key)&&(period==='all'||inR(t.done)||inR(t.req))).map(t=>({...t,ok:period==='all'?t.ok||!!t.done:t.done?t.done<=b:t.ok}));
  const cats=allCats().filter(n=>!(cfg.hide||[]).includes(n)&&(n!=='Other'||list.some(t=>t.cat===n)));
- const id=(n,c)=>c<2?n+'|'+c:[period,period==='all'?'':a,n,c].join('|');
+ const id=(n,c)=>c<2?n+'|'+c:[period,period==='all'?'':period==='custom'?a+b:a,n,c].join('|');
  const raw=cats.map(n=>{const x=list.filter(t=>t.cat===n),ok=x.filter(t=>t.ok).length,auto=[n,DESC[n]||'',...METRICS.map((_,i)=>+x.reduce((s,t)=>s+t.m[i],0).toFixed(2)),x.length,ok,x.length-ok];
   return auto.map((v,c)=>({id:id(n,c),raw:cfg.cells?.[id(n,c)]??v}))});
  const val=(r,c,d=0)=>{const x=raw[r]?.[c];if(!x)return 0;const v=String(x.raw);if(v[0]!=='=')return c<2?v:parseFloat(v.replace(/,/g,''))||0;if(d>9)return'#REF';
@@ -81,14 +83,21 @@ function reportData(){const[a,b]=range(),seen=new Set();
 function reportPage(){const{rows,total,a,b}=reportData(),adm=role==='admin';report=[HEAD,...rows.map(r=>r.map(x=>x.v)),total];
  const ed=(id,v,raw=v)=>adm?`<span contenteditable data-c="${esc(id)}" data-raw="${esc(raw)}" style="display:block;min-height:14px">${esc(v)}</span>`:esc(v);
  const txt=(k,d)=>ed(k,cfg.cells?.[k]??d);
- return `<p class="no"><select id="per">${['week','month','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> <input type="date" id="anc" value="${anchor}"> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button></p>
+ return `<p class="no"><select id="per">${['week','month','custom','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> ${period==='custom'?`From <input type="date" id="from" value="${from}"> To <input type="date" id="to" value="${to}">`:`<input type="date" id="anc" value="${anchor}">`} <small>${tasks().filter(t=>!t.req&&!t.done).length} rows have no readable date (counted only in "all")</small> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button></p>
  ${adm?`<details class="no" ${open?'open':''}><summary>Customize report rows and cells</summary>${allCats().map(n=>ck(!(cfg.hide||[]).includes(n),`data-h="${esc(n)}"`,n)).join('')}<br><button id="addr">+ Report row</button> <button id="rst">Reset edited cells</button><p>Click a cell to type a value or formula, e.g. =C1+C2 or =SUM(C1:C5). Columns are A–M, rows count from 1.</p></details>`:''}
  <div class="w"><div class="rp"><div class="top"><span>${logo}</span><span class="bar">SAAZ FN P &amp; D WEEKLY / Monthly PERFORMANCE REPORT</span></div>
  <p><b>Department:</b> SAAZ FN Planning and Design<br><b>Reporting ${period}:</b> ${period==='all'?'All':a+' to '+b}<br><b>Prepared by:</b> ${txt('by',me.email)}</p>
  <table><tr><th class="bar" colspan="13">TASK SUMMARY</th></tr><tr>${HEAD.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map((x,c)=>`<td ${c===1?'style="min-width:240px"':''}>${ed(x.id,x.v,x.raw)}</td>`).join('')}</tr>`).join('')}<tr class="tot">${total.map(v=>`<td>${esc(v)}</td>`).join('')}</tr></table>
  <p class="bar" style="text-align:center">REMARKS / DATA VALIDATION</p><div class="rem">${txt('rem|'+a,'')}</div>
  <p style="display:flex;justify-content:space-between"><span>Prepared by: ${esc(cfg.cells?.by??me.email)}</span><span>Checked by: __________</span><span>Approved by: __________</span></p></div></div>`}
-let open=false,pick=false;
+let open=false,pick=false,ui={},shown=[];
+const st=()=>ui[view]||={f:{},sort:null,g:'',v:'',p:false};
+function sheetRows(s,has){const u=st();let r=Object.entries(data[s.id]||{}).sort((a,b)=>b[0].localeCompare(a[0])).filter(([,x])=>has(x.c)&&Object.entries(u.f).every(([i,q])=>String(x.c[i]??'').toLowerCase().includes(q.toLowerCase())));
+ if(u.sort){const[i,d]=u.sort,k=x=>iso(x.c[i])||String(x.c[i]??'');r.sort((a,b)=>d*k(a[1]).localeCompare(k(b[1]),undefined,{numeric:true}))}return r}
+function pivot(s,r){const u=st(),opt=(sel,first)=>`<option value="">${first}</option>`+s.headers.map((h,i)=>`<option value="${i}" ${sel===String(i)?'selected':''}>${esc(h)}</option>`).join('');
+ const o={};if(u.g!=='')for(const[,x]of r){const k=x.c[u.g]||'(blank)';o[k]||=[0,0];o[k][0]++;o[k][1]+=parseFloat(String(x.c[u.v]??'').replace(/,/g,''))||0}
+ return `<details id="pv" ${u.p?'open':''}><summary>Pivot table</summary>Group by <select id="pg">${opt(u.g,'choose')}</select> Sum <select id="ps">${opt(u.v,'count only')}</select>${u.g!==''?table(['Group','Count',...(u.v!==''?['Sum']:[])],Object.entries(o).map(([k,[n,t]])=>[k,n,...(u.v!==''?[+t.toFixed(2)]:[])])):''}</details>`}
+
 function summaryPage(has){const adm=role==='admin',COLS=['Sheet','Category','Task','Area','NE','Handler','Status','Requested','Completed'];
  const list=tasks().filter(t=>has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
  return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}<input id="q" placeholder="Search" value="${esc(q)}">
@@ -100,17 +109,21 @@ function render(){
  const search=`<input id="q" placeholder="Search" value="${esc(q)}">`;
  if(view==='Report')m.innerHTML=reportPage();
  else if(view==='Task Summary')m.innerHTML=summaryPage(has);
- else if(s){const r=Object.entries(data[s.id]||{}).sort((a,b)=>b[0].localeCompare(a[0])).filter(([,v])=>has(v.c)),cols=s.headers.map((_,i)=>i).filter(i=>!(s.hidden||[]).includes(i));
-  m.innerHTML=`${canEdit()?'<button class="p" id="add">+ Add task</button> ':''}${search}${role==='admin'?` <button id="addc">+ Column</button> <button id="rens">Rename sheet</button> <button id="dels">Delete sheet</button><details><summary>Columns (tick to show, ✎ to rename)</summary>${s.headers.map((h,i)=>ck(!(s.hidden||[]).includes(i),`data-hc="${i}"`,h)+`<button data-rc="${i}">✎</button> `).join('')}</details>`:''}<div class="w"><table><tr>${canEdit()?'<th></th>':''}${cols.map(i=>`<th>${esc(s.headers[i])}</th>`).join('')}</tr>${r.slice(0,300).map(([id,v])=>`<tr data-id="${id}">${canEdit()?`<td><button data-del="${id}">Delete</button></td>`:''}${cols.map(i=>`<td>${esc(v.c[i])}</td>`).join('')}</tr>`).join('')}</table></div><small>${r.length} rows (newest first, 300 shown). ${canEdit()?'Click a row to edit.':''}</small>`}
+ else if(s){const u=st(),r=sheetRows(s,has),cols=s.headers.map((_,i)=>i).filter(i=>!(s.hidden||[]).includes(i));
+  m.innerHTML=`${canEdit()?'<button class="p" id="add">+ Add task</button> ':''}${search} <button id="clr">Clear filters</button> <button id="xs">Export view</button>${role==='admin'?` <button id="addc">+ Column</button> <button id="rens">Rename sheet</button> <button id="dels">Delete sheet</button><details><summary>Columns (tick to show, ✎ to rename)</summary>${s.headers.map((h,i)=>ck(!(s.hidden||[]).includes(i),`data-hc="${i}"`,h)+`<button data-rc="${i}">✎</button> `).join('')}</details>`:''}${pivot(s,r)}<div class="w"><table><tr>${canEdit()?'<th></th>':''}${cols.map(i=>`<th data-sort="${i}" style="cursor:pointer">${esc(s.headers[i])} ${u.sort?.[0]===i?(u.sort[1]>0?'▲':'▼'):'↕'}</th>`).join('')}</tr><tr>${canEdit()?'<td></td>':''}${cols.map(i=>`<td><input data-f="${i}" size="8" placeholder="Filter" value="${esc(u.f[i])}"></td>`).join('')}</tr>${r.slice(0,300).map(([id,v])=>`<tr data-id="${id}">${canEdit()?`<td><button data-del="${id}">Delete</button></td>`:''}${cols.map(i=>`<td>${esc(v.c[i])}</td>`).join('')}</tr>`).join('')}</table></div><small>${r.length} rows (newest first, 300 shown). ${canEdit()?'Click a row to edit.':''}</small>`}
  else if(view==='Users')m.innerHTML=table(['Email','Role'],[])+users.map(u=>`<p>${esc(u.email)} <select data-u="${u.id}">${['pending','viewer','editor','admin'].map(x=>`<option ${x===u.role?'selected':''}>${x}</option>`).join('')}</select></p>`).join('');
  else if(view==='Import')m.innerHTML='<p><button id="news">+ New empty sheet</button></p><p>Load your workbook once. Importing a sheet again replaces its rows.</p><input type="file" id="file" accept=".xlsx"><p id="msg"></p>'}
 
-function form(s,id){const old=id?data[s.id][id].c:[];
- $('#dlg').innerHTML=`<form method="dialog"><h3>${id?'Edit':'New'} – ${esc(s.name)}</h3>${s.headers.map((h,i)=>{const date=/date|time$/i.test(h)&&(!old[i]||iso(old[i])===old[i]);return`<label>${esc(h)}<input name="f${i}" type="${date?'date':'text'}" ${/status/i.test(h)?'list="st"':''} value="${esc(old[i])}"></label>`}).join('')}<datalist id="st"><option>Completed<option>On Progress<option>Survey Started<option>Under Installation<option>Waiting WO<option>Not Started</datalist><button class="p" value="ok">Save</button> <button value="no" formnovalidate>Cancel</button></form>`;
- const d=$('#dlg');d.returnValue='';d.showModal();
- d.onclose=async()=>{if(d.returnValue!=='ok')return;const c=s.headers.map((_,i)=>d.querySelector(`[name=f${i}]`).value.trim());if(!c.some(Boolean))return;
-  const rid=id||'z'+Date.now()+Math.random().toString(36).slice(2,6),chunk=id?data[s.id][id].k:'new';
-  try{await F.setDoc(F.doc(db,'sheets',s.id,'chunks',chunk),{r:{[rid]:{c,by:me.email}}},{merge:true})}catch(e){alert(e.message)}}}
+function form(s,id){const cols=s.headers.map((_,i)=>i).filter(i=>id||!(s.hidden||[]).includes(i)),old=id?data[s.id][id].c:[],d=$('#dlg');
+ const line=v=>`<tr>${cols.map(i=>`<td><input value="${esc(v[i])}" style="width:130px;border:0"></td>`).join('')}</tr>`;
+ d.style.width='96vw';d.innerHTML=`<h3>${id?'Edit':'Add tasks'} – ${esc(s.name)}</h3><p>Type or paste cells from Excel. Arrows up/down and Enter move between rows. Dates: dd/mm/yyyy.</p><div class="w"><table id="grid"><tr>${cols.map(i=>`<th>${esc(s.headers[i])}</th>`).join('')}</tr>${id?line(old):line([]).repeat(5)}</table></div><p><button id="sv" class="p">Save</button> ${id?'':'<button id="mr">+ Row</button>'} <button id="cx">Cancel</button></p>`;
+ const g=d.querySelector('#grid'),more=()=>g.tBodies[0].insertAdjacentHTML('beforeend',line([])),pos=el=>[el.closest('tr').rowIndex,el.parentNode.cellIndex],cell=(r,c)=>g.rows[r]?.cells[c]?.firstChild;
+ g.onkeydown=e=>{const step={Enter:1,ArrowDown:1,ArrowUp:-1}[e.key];if(!step)return;e.preventDefault();const[r,c]=pos(e.target);if(r+step>=g.rows.length&&!id)more();if(r+step>0)cell(r+step,c)?.focus()};
+ g.onpaste=e=>{const t=e.clipboardData.getData('text').replace(/\r/g,'').replace(/\n$/,'');if(!/[\t\n]/.test(t))return;e.preventDefault();const[r,c]=pos(e.target);t.split('\n').forEach((l,i)=>{if(!id&&r+i>=g.rows.length)more();l.split('\t').forEach((v,j)=>{const x=cell(r+i,c+j);if(x)x.value=v})})};
+ if(!id)d.querySelector('#mr').onclick=more;d.querySelector('#cx').onclick=()=>d.close();
+ d.querySelector('#sv').onclick=async()=>{const out={};[...g.rows].slice(1).forEach((tr,n)=>{const c=s.headers.map((_,i)=>old[i]??'');cols.forEach((i,j)=>c[i]=tr.cells[j].firstChild.value.trim());if(c.some(Boolean))out[id||'z'+Date.now()+String(n).padStart(4,'0')+Math.random().toString(36).slice(2,5)]={c,by:me.email}});
+  if(!Object.keys(out).length)return d.close();try{await F.setDoc(F.doc(db,'sheets',s.id,'chunks',id?data[s.id][id].k:'new'),{r:out},{merge:true});d.close()}catch(e){alert(e.message)}};
+ d.showModal()}
 
 const KEY=/status|name|area|date|planner|handler|meter|length|pole|capacity|type|zone|contact|remark|customer|description/i;
 const SKIP=/staff|attendance|leave|charity|performer|paymnet|report|summary_old|sheet1|kpi|supervisor|doc required/i;
@@ -142,6 +155,10 @@ function watch(){const listening={};
 
 document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.name===view);
  const upd=o=>F.updateDoc(F.doc(db,'sheets',s.id),o).catch(x=>alert(x.message));
+ if(t.dataset.sort){const u=st(),i=+t.dataset.sort;u.sort=[i,u.sort?.[0]===i?-u.sort[1]:1];render();return}
+ if(t.id==='clr'){delete ui[view];q='';render();return}
+ if(t.id==='xs'){const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([s.headers,...sheetRows(s,r=>r.join(' ').toLowerCase().includes(q.toLowerCase())).map(x=>x[1].c)]),'Data');XLSX.writeFile(w,'export.xlsx');return}
+ if(t.tagName==='SUMMARY'&&t.parentNode.id==='pv'){st().p=!t.parentNode.open;return}
  if(t.dataset.del){if(confirm('Delete this task?'))F.updateDoc(F.doc(db,'sheets',s.id,'chunks',data[s.id][t.dataset.del].k),new F.FieldPath('r',t.dataset.del),F.deleteField()).catch(x=>alert(x.message));return}
  if(t.dataset.rc){const n=prompt('Column name',s.headers[t.dataset.rc]);if(n)upd({headers:s.headers.map((h,i)=>i==t.dataset.rc?n:h)});return}
  if(t.id==='addc'){const n=prompt('New column name');if(n)upd({headers:[...s.headers,n]});return}
@@ -158,12 +175,15 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
  else if(t.id==='pr')print();
  else if(t.id==='xl'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(report),'Report');XLSX.writeFile(wb,`SAAZ_${period}_${anchor}.xlsx`)}
  else if(s&&canEdit()&&t.closest('tr[data-id]'))form(s,t.closest('tr').dataset.id);
- else if(t.dataset.a){const em=$('#em').value.trim(),pw=$('#pw').value;
+ else if(t.dataset.a){const em=toId($('#em').value),pw=$('#pw').value;
   try{if(t.dataset.a==='in')await A.signInWithEmailAndPassword(auth,em,pw);
-   else if(t.dataset.a==='up'){const c=await A.createUserWithEmailAndPassword(auth,em,pw);await A.sendEmailVerification(c.user);alert('Check your email, open the link, then reload this page.')}
+   else if(t.dataset.a==='up'){const c=await A.createUserWithEmailAndPassword(auth,em,pw);if(!em.endsWith(PH)){await A.sendEmailVerification(c.user);alert('Check your email, open the link, then reload this page.')}}
+   else if(em.endsWith(PH))alert('Ask the administrator to reset a phone account.');
    else{await A.sendPasswordResetEmail(auth,em);alert('Reset email sent.')}}catch(x){alert(x.message)}}});
 document.addEventListener('change',async e=>{const t=e.target;
- if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
+ if(t.dataset.f){st().f[t.dataset.f]=t.value;render()}else if(t.id==='pg'||t.id==='ps'){st()[t.id==='pg'?'g':'v']=t.value;render()}
+ else if((t.id==='from'||t.id==='to')&&t.value){t.id==='from'?from=t.value:to=t.value;render()}
+ else if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
  else if(t.id==='file')importFile(t.files[0]).catch(x=>$('#msg').textContent=x.message);
  else if(t.id==='rep')F.updateDoc(F.doc(db,'sheets',sheets.find(x=>x.name===view).id),{report:t.checked});
  else if(t.dataset.h){open=true;flip('hide',t.dataset.h);saveCfg()}
@@ -178,8 +198,8 @@ document.addEventListener('input',e=>{if(e.target.id!=='q')return;q=e.target.val
 
 A.onAuthStateChanged(auth,async u=>{subs.forEach(f=>f());subs=[];sheets=[];data={};me=u;role=null;$('#nav').innerHTML='';$('#out').hidden=!u;$('#who').textContent=u?.email||'';
  const m=$('#main');
- if(!u){m.innerHTML=`<div class="login">${logo}<h2>Welcome</h2><p>SAAZ FN Planning &amp; Design</p><input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="p" data-a="in">Sign in</button><button data-a="up">Create account</button><a href="#" data-a="reset">Forgot password?</a></div>`;return}
- if(!u.emailVerified){m.innerHTML=`<p>Verify ${esc(u.email)} using the emailed link (check Spam), then sign out and sign in again.</p><button class="p" id="re">Resend verification email</button>`;
+ if(!u){m.innerHTML=`<div class="login">${logo}<h2>Welcome</h2><p>SAAZ FN Planning &amp; Design</p><input id="em" type="text" placeholder="Work email or phone (2519…)" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="p" data-a="in">Sign in</button><button data-a="up">Create account</button><a href="#" data-a="reset">Forgot password?</a></div>`;return}
+ if(!u.emailVerified&&!u.email.endsWith(PH)){m.innerHTML=`<p>Verify ${esc(u.email)} using the emailed link (check Spam), then sign out and sign in again.</p><button class="p" id="re">Resend verification email</button>`;
   $('#re').onclick=()=>A.sendEmailVerification(u).then(()=>alert('Sent to '+u.email),x=>alert(x.message));return}
  try{await u.getIdToken(true);const ref=F.doc(db,'users',u.uid);let d=await F.getDoc(ref);
   if(!d.exists()){await F.setDoc(ref,{email:u.email,role:'pending'});d=await F.getDoc(ref)}
