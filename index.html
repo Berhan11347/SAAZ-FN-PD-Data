@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAAZ FN P&D Tasks</title>
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SAAZ FN P&D Tasks</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#4e8a12"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{--g:#6a9f1f;--bg:#fff;--fg:#1b2118;--l:#ccd5c4;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#141812;--fg:#e8eee2;--l:#3a4432}}
@@ -14,9 +14,10 @@ dialog{background:var(--bg);color:var(--fg);width:min(520px,90vw)}dialog label{d
 details{margin:6px 0}details label{display:inline-block;margin:3px 10px 3px 0}.login{max-width:340px;margin:8vh auto;padding:32px;border-radius:20px;box-shadow:0 12px 40px #0004;border-top:6px solid var(--g);text-align:center}.login input,.login button{width:100%;box-sizing:border-box;margin:6px 0;padding:12px;border-radius:10px}.login img,.top img{max-height:56px;max-width:220px}
 @page{size:landscape;margin:8mm}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.w{overflow:visible}main{padding:0}}
 </style>
-<header><h1>SAAZ FN Planning &amp; Design</h1><span id="who"></span><button id="out" hidden>Sign out</button></header>
+<header><h1>SAAZ FN Planning &amp; Design</h1><span id="who"></span><button id="inst" hidden>Install app</button><button id="out" hidden>Sign out</button></header>
 <nav id="nav"></nav><main id="main">Loading…</main><dialog id="dlg"></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>addEventListener('beforeinstallprompt',e=>{e.preventDefault();const b=document.getElementById('inst');b.hidden=false;b.onclick=()=>{e.prompt();b.hidden=true}})</script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
