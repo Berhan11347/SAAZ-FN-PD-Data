@@ -36,7 +36,7 @@ const canEdit=()=>role==='editor'||role==='admin';
 const CATS=[['Damage',/damage/],['Building Network',/building/],['CSO ODN',/cso/],['New ODN',/odn|expansion/],['FTTH',/ftth|fttx/],['SLA / LAMBDA',/\bsla\b|lambda|leased/],['Tailored',/tailor/],['Rehabilitation',/rehab/],['Relocation',/relo(ca|ac)/],['Hand Over',/hand ?over/],['Recovery',/recover/],['Up Link & Ring',/up ?link|\bring\b/],['Migration',/migrat/],['Testing',/test/],['Duct',/duct|\bmh\b/]];
 const DISPLAY=['FTTH','Building Network','Damage','Relocation','SLA / LAMBDA','Tailored','Rehabilitation','New ODN','CSO ODN','Hand Over','Recovery','Up Link & Ring','Migration','Testing','Duct'];
 const match=s=>{s=String(s||'').toLowerCase();return CATS.find(c=>c[1].test(s))?.[0]||null};
-const METRICS=[['Fiber m',/fiber.*(met|length)|cable.?(length|meter)/],['Copper m',/copper.*met/],['Copper pair',/pair/],['Poles',/pole/],['MH',/(no\.? ?of|number of) ?mh|mh in no/],['Duct km',/length of duct|duct.*km/],['LMT cost',/lmt cost|estamated cost|total cost/],['Capacity',/^(?!.*(card|avail|used|exist)).*capacity|affected customers/]];
+const METRICS=[['Fiber m',/fiber.*(met|length)|cable.?(length|meter)/],['Copper m',/copper.*met/],['Copper pair',/pair/],['Poles',/pole/],['MH',/(no\.? ?of|number of) ?mh|mh in no/],['Duct km',/length of duct|duct.*km/],['LMT cost',/lmt cost|estamated cost|total cost/],['Capacity',/^(?!.*(card|avail|used|exist|pcs)).*capacity|affected customers/]];
 const find=(h,...res)=>{for(const r of res){const i=h.findIndex(x=>r.test(String(x).toLowerCase().replace(/\s+/g,' ')));if(i>=0)return i}return -1};
 
 function tasks(){return sheets.filter(s=>s.report).flatMap(s=>{const h=s.headers,
@@ -78,12 +78,13 @@ function reportData(){const[a,b]=range();
   const e=v.slice(1).toUpperCase().replace(/SUM\(([A-M])(\d+):([A-M])(\d+)\)/g,(_,l,m,k,n)=>{let t=0;for(let i=L.indexOf(l);i<=L.indexOf(k);i++)for(let j=+m;j<=+n;j++)t+=ref(L[i],j);return `(${t})`}).replace(/([A-M])(\d+)/g,(_,l,n)=>`(${ref(l,+n)})`);
   if(!/^[\d.+\-*\/() ]+$/.test(e))return'#ERR';try{return +Function('return '+e)().toFixed(2)}catch{return'#ERR'}};
  const rows=raw.map((r,i)=>r.map((x,c)=>({...x,v:val(i,c)})));
+ rows.forEach(r=>{if(cfg.cells?.[r[12].id]===undefined)r[12].v=(+r[10].v||0)-(+r[11].v||0)});
  const total=['TOTAL','Task count summary',...HEAD.slice(2).map((_,i)=>+rows.reduce((s,r)=>s+(+r[i+2].v||0),0).toFixed(2))];
  const src={};for(const t of list){const o=src[t.source+'|'+t.cat]||=[t.source,t.cat,0,0,...METRICS.map(()=>0)];o[2]++;if(t.ok)o[3]++;t.m.forEach((v,i)=>o[4+i]=+(o[4+i]+v).toFixed(2))}
  return{rows,total,a,b,src:Object.values(src)}}
 const fmt=(v,c,n)=>typeof v!=='number'?v:!v&&!n?'':c===8?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):String(v);
 function reportPage(){const{rows,total,a,b,src}=reportData(),adm=role==='admin';report=[HEAD,...rows.map(r=>r.map(x=>x.v)),total];
- const ed=(id,v,raw=v)=>adm?`<span contenteditable data-c="${esc(id)}" data-raw="${esc(raw)}" style="display:block;min-height:14px">${esc(v)}</span>`:esc(v);
+ const ed=(id,v,raw=v)=>adm?`<span contenteditable data-c="${esc(id)}" data-raw="${esc(raw)}" style="display:block;min-height:14px;${cfg.cells?.[id]!==undefined?'background:#ffd58a':''}">${esc(v)}</span>`:esc(v);
  const txt=(k,d)=>ed(k,cfg.cells?.[k]??d);
  return `<p class="no"><select id="per">${['week','month','custom','all'].map(p=>`<option ${p===period?'selected':''}>${p}</option>`).join('')}</select> ${period==='custom'?`From <input type="date" id="from" value="${from}"> To <input type="date" id="to" value="${to}">`:`<input type="date" id="anc" value="${anchor}">`} <small>${tasks().filter(t=>!t.req&&!t.done).length} rows have no readable date (counted only in "all")</small> <button id="xl">Export Excel</button> <button id="pr">Print / PDF</button> <button id="tmp" class="p">Edit temporary copy</button></p>
  ${adm?`<details class="no" ${open?'open':''}><summary>Customize report rows and cells</summary>${allCats().map(n=>ck(!(cfg.hide||[]).includes(n),`data-h="${esc(n)}"`,n)).join('')}<br><button id="addr">+ Report row</button> <button id="rst">Reset edited cells</button><p>Click a cell to type a value or formula, e.g. =C1+C2 or =SUM(C1:C5). Columns are A–M, rows count from 1.</p></details>`:''}
@@ -105,23 +106,20 @@ function pivot(s,r){const u=st(),opt=(sel,first)=>`<option value="">${first}</op
 let sel=null,late=30;
 const norm=t=>{const x=t.status.toLowerCase().replace(/\s+/g,' ').trim();
  if(!x)return t.done?'Completed':'No status';if(t.ok)return'Completed';
- for(const[re,n]of[[/not.?start/,'Not Started'],[/survey.*start/,'Survey Started'],[/under.?install/,'Under Installation'],[/wait.*(wo\b|work ?order)/,'Waiting WO'],[/progress/,'On Progress']])if(re.test(x))return n;
+ for(const[re,n]of[[/correct/,'Design Correction'],[/amend/,'Design Amendment'],[/not.?start/,'Not Started'],[/survey.*start/,'Survey Started'],[/under.?install/,'Under Installation'],[/wait.*(wo\b|work ?order)/,'Waiting WO'],[/progress/,'On Progress']])if(re.test(x))return n;
  return x.replace(/\b\w/g,c=>c.toUpperCase())};
 const person=t=>t.who?t.who.toLowerCase().replace(/\s+/g,' ').replace(/\b\w/g,c=>c.toUpperCase()):'Unassigned';
-const isDone=t=>norm(t)==='Completed'||!!t.done;
-const isLate=t=>!isDone(t)&&(/delay/i.test(t.status)||(!!t.req&&(Date.now()-new Date(t.req))/864e5>late));
-const KIND={total:()=>true,done:isDone,hand:t=>!isDone(t),late:isLate};
+const WL=['Survey Started','Not Started','Design Correction','Design Amendment'];
 function statusBlock(all){const count={},w={};
- for(const t of all){const k=norm(t);count[k]=(count[k]||0)+1;const p=w[person(t)]||={total:0,done:0,hand:0,late:0};for(const x in KIND)if(KIND[x](t))p[x]++}
- const btn=(k,x,y,label)=>`<button data-k="${k}" data-x="${esc(x)}" data-y="${y}" class="${sel&&sel.k===k&&sel.x===x&&sel.y===y?'p':''}">${label}</button>`;
- return `<h3>Task status (all dates)</h3><p>${Object.entries(count).sort((a,b)=>b[1]-a[1]).map(([k,n])=>btn('status',k,'total',esc(k)+': <b>'+n+'</b>')).join(' ')}</p>
- <h3>Planner / Handler workload</h3><p>Delayed: open for more than <input id="late" type="number" min="1" value="${late}" style="width:70px"> days, or status says delayed.</p>
- <div class="w"><table><tr><th>Planner / Handler</th><th>Total</th><th>Completed</th><th>On hand</th><th>Delayed</th></tr>${Object.entries(w).sort((a,b)=>b[1].hand-a[1].hand).map(([n,p])=>`<tr><td>${esc(n)}</td>${Object.keys(KIND).map(x=>`<td>${btn('who',n,x,p[x])}</td>`).join('')}</tr>`).join('')}</table></div>
- <h3 id="res">${sel?esc(sel.x)+(sel.k==='who'?' – '+{total:'all',done:'completed',hand:'on hand',late:'delayed'}[sel.y]:'')+' <button data-k="">Show all</button>':'All tasks'}</h3>`}
+ for(const t of all){const k=norm(t);count[k]=(count[k]||0)+1;if(WL.includes(k)){const p=w[person(t)]||={};p[k]=(p[k]||0)+1}}
+ const btn=(k,x,y,label)=>`<button data-k="${k}" data-x="${esc(x)}" data-y="${esc(y)}" class="${sel&&sel.k===k&&sel.x===x&&sel.y===y?'p':''}">${label}</button>`;
+ return `<h3>Task status (all dates)</h3><p>${Object.entries(count).sort((a,b)=>b[1]-a[1]).map(([k,n])=>btn('status',k,'',esc(k)+': <b>'+n+'</b>')).join(' ')} ${btn('all','All tasks','','All tasks: <b>'+all.length+'</b>')}</p>
+ <h3>Planner / Handler workload</h3><div class="w"><table><tr><th>Planner / Handler</th>${WL.map(x=>`<th>${x}</th>`).join('')}</tr>${Object.entries(w).map(([n,p])=>`<tr><td>${esc(n)}</td>${WL.map(x=>`<td>${btn('who',n,x,p[x]||0)}</td>`).join('')}</tr>`).join('')}</table></div>
+ ${sel?`<h3 id="res">${esc(sel.x)}${sel.y?' – '+esc(sel.y):''} <button data-k="">Close list</button></h3>`:'<p>Click a number to see its tasks.</p>'}`}
 function summaryPage(has){const adm=role==='admin',COLS=['Sheet','Category','Task','Area','NE','Handler','Status','Requested','Completed'];
- const all=tasks(),list=all.filter(t=>(!sel||(sel.k==='status'?norm(t)===sel.x:person(t)===sel.x&&KIND[sel.y](t)))&&has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
- return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}${statusBlock(all)}<input id="q" placeholder="Search" value="${esc(q)}">
- <div class="w"><table><tr><th>Use</th>${show.map(i=>`<th>${COLS[i]}</th>`).join('')}</tr>${list.slice(0,500).map(t=>{const r=[t.source,t.cat,t.name,t.area,t.ne,t.who,t.status,t.req,t.done];return`<tr><td><input type="checkbox" data-t="${esc(t.key)}" ${off(t.key)?'':'checked'} ${adm?'':'disabled'}></td>${show.map(i=>`<td>${esc(r[i])}</td>`).join('')}</tr>`}).join('')}</table></div><small>${list.length} tasks (first 500 shown)</small>`}
+ const all=tasks(),list=all.filter(t=>(!sel||(sel.k==='all'||(sel.k==='status'?norm(t)===sel.x:person(t)===sel.x&&norm(t)===sel.y)))&&has([t.source,t.cat,t.name,t.area,t.ne,t.who,t.status])),show=COLS.map((_,i)=>i).filter(i=>!(cfg.cols||[]).includes(COLS[i]));
+ return `${adm?`<details ${pick?'open':''} id="pk"><summary>Choose sheets and columns</summary><b>Sheets:</b> ${sheets.map(s=>ck(s.report,`data-s="${esc(s.id)}"`,s.name)).join('')}<br><b>Columns:</b> ${COLS.map(c=>ck(!(cfg.cols||[]).includes(c),`data-col="${c}"`,c)).join('')}<p>Untick a row below to leave it out of the report. <button id="incl">Include all rows</button></p></details>`:''}${statusBlock(all)}${sel?`<input id="q" placeholder="Search" value="${esc(q)}">
+ <div class="w"><table><tr><th>Use</th>${show.map(i=>`<th>${COLS[i]}</th>`).join('')}</tr>${list.slice(0,500).map(t=>{const r=[t.source,t.cat,t.name,t.area,t.ne,t.who,t.status,t.req,t.done];return`<tr><td><input type="checkbox" data-t="${esc(t.key)}" ${off(t.key)?'':'checked'} ${adm?'':'disabled'}></td>${show.map(i=>`<td>${esc(r[i])}</td>`).join('')}</tr>`}).join('')}</table></div><small>${list.length} tasks (first 500 shown)</small>`:''}`}
 let temp=false,lastTr;
 function startTemp(){temp=true;const p=$('.rp');p.querySelectorAll('[data-c]').forEach(x=>{x.removeAttribute('data-c');x.removeAttribute('contenteditable')});p.contentEditable=true;p.style.outline='3px dashed #e8890c';
  document.querySelectorAll('#main > .no, #main > details').forEach(x=>x.remove());
@@ -202,7 +200,7 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
  if(t.tagName==='SUMMARY'){const d=t.parentNode;if(d.id==='pk')pick=!d.open;else open=!d.open;return}
  if(temp){if(t.closest('.rp'))lastTr=t.closest('tr');if(t.id==='tend'){temp=false;$('#main').innerHTML='';render();return}if(/^t(add|del|sum|xl)$/.test(t.id)){tempAction(t.id);return}}
  if(t.id==='tmp'){startTemp();return}
- const pk=t.closest('[data-k]');if(pk){sel=pk.dataset.k?{k:pk.dataset.k,x:pk.dataset.x,y:pk.dataset.y}:null;q='';render();$('#res').scrollIntoView();return}
+ const pk=t.closest('[data-k]');if(pk){sel=pk.dataset.k?{k:pk.dataset.k,x:pk.dataset.x,y:pk.dataset.y}:null;q='';render();$('#res')?.scrollIntoView();return}
  if(t.dataset.v){temp=false;$('#main').innerHTML='';view=t.dataset.v;q='';render()}
  else if(t.id==='out')A.signOut(auth);
  else if(t.id==='add')form(s);
@@ -217,7 +215,6 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
 document.addEventListener('change',async e=>{const t=e.target;
  if(t.dataset.f){st().f[t.dataset.f]=t.value;render()}else if(t.id==='pg'||t.id==='ps'){st()[t.id==='pg'?'g':'v']=t.value;render()}
  else if((t.id==='from'||t.id==='to')&&t.value){t.id==='from'?from=t.value:to=t.value;render()}
- else if(t.id==='late'){late=+t.value||30;render()}
  else if(t.id==='per'){period=t.value;render()}else if(t.id==='anc'&&t.value){anchor=t.value;render()}
  else if(t.id==='file')importFile(t.files[0]).catch(x=>{console.error(x);$('#msg').textContent='Failed at '+step+': '+x.message});
  else if(t.id==='rep')F.updateDoc(F.doc(db,'sheets',sheets.find(x=>x.name===view).id),{report:t.checked});
