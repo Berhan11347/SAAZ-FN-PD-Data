@@ -66,12 +66,27 @@ const off=k=>(cfg.off||[]).includes(k),allCats=()=>[...DISPLAY,'Other',...(cfg.e
 const saveCfg=()=>F.setDoc(F.doc(db,'sheets','_config'),cfg).catch(e=>alert(e.message));
 const flip=(k,v)=>{const x=new Set(cfg[k]||[]);x.has(v)?x.delete(v):x.add(v);cfg[k]=[...x]};
 const ck=(on,attr,label)=>`<label><input type="checkbox" ${on?'checked':''} ${attr}> ${esc(label)}</label>`;
-function reportData(){const[a,b]=range();
+// Formulas per sheet: [fiber, copper, pair, pole, MH, duct, LMT cost, capacity, total, completed]; ['n',..] counts filled cells
+const FIB=/fib\w* .*met|fib\w* met|cable length/,SPEC={
+ 'FTTH':{date:/arrival date/,col:[FIB,0,0,/pole/,0,0,/lmt cost/,['n',/request no/],['n',/request no/],['n',/request no/]]},
+ 'Building Network':{date:/request\w* date/,col:[FIB,0,0,/pole/,0,0,/lmt cost/,/capacity/,['n',/project type/],['n',/complet\w* date/]]},
+ 'Damage':{date:/lmt prep\w* date/,col:[/fiber/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost|total cost/,/affected cust/,['n',/lmt prep\w* date/],['n',/lmt prep\w* date/]]}};
+let warn=[];
+function spec(n,a,b){const d=SPEC[n];if(!d)return null;const sh=sheets.find(x=>x.name.trim().toLowerCase()===n.toLowerCase());
+ if(!sh){warn.push(`Sheet "${n}" not found`);return Array(11).fill(0)}
+ const col=re=>{const i=find(sh.headers,re);if(i<0)warn.push(`${n}: no column matching ${re.source}`);return i},di=col(d.date);
+ const rows=Object.entries(data[sh.id]||{}).filter(([id,r])=>{if(off(sh.id+'/'+id))return false;if(period==='all')return true;const x=iso(r.c[di]);return x>=a&&x<=b}).map(x=>x[1].c);
+ const v=d.col.map(f=>{if(!f)return 0;const count=Array.isArray(f),i=col(count?f[1]:f);if(i<0)return 0;
+  return+rows.reduce((t,c)=>t+(count?(String(c[i]??'').trim()?1:0):parseFloat(String(c[i]??'').replace(/,/g,''))||0),0).toFixed(2)});
+ return[...v,v[8]-v[9]]}
+function reportData(){warn=[];const[a,b]=range();
  const inR=d=>d&&d>=a&&d<=b;
  const list=tasks().filter(t=>!off(t.key)&&(period==='all'||inR(t.done)||inR(t.req))).map(t=>({...t,ok:period==='all'?t.ok||!!t.done:t.done?t.done<=b:t.ok}));
+ const fromSheet={};
  const cats=allCats().filter(n=>!(cfg.hide||[]).includes(n)&&(n!=='Other'||list.some(t=>t.cat===n)));
  const id=(n,c)=>c<2?n+'|'+c:[period,period==='all'?'':period==='custom'?a+b:a,n,c].join('|');
  const raw=cats.map(n=>{const x=list.filter(t=>t.cat===n),ok=x.filter(t=>t.ok).length,auto=[n,DESC[n]||'',...METRICS.map((_,i)=>+x.reduce((s,t)=>s+t.m[i],0).toFixed(2)),x.length,ok,x.length-ok];
+  const sp=spec(n,a,b);if(sp){auto.splice(2,11,...sp);fromSheet[n]=sp}
   return auto.map((v,c)=>({id:id(n,c),raw:cfg.cells?.[id(n,c)]??v}))});
  const val=(r,c,d=0)=>{const x=raw[r]?.[c];if(!x)return 0;const v=String(x.raw);if(v[0]!=='=')return c<2?v:parseFloat(v.replace(/,/g,''))||0;if(d>9)return'#REF';
   const ref=(l,n)=>+val(n-1,L.indexOf(l),d+1)||0;
@@ -80,8 +95,8 @@ function reportData(){const[a,b]=range();
  const rows=raw.map((r,i)=>r.map((x,c)=>({...x,v:val(i,c)})));
  rows.forEach(r=>{if(cfg.cells?.[r[12].id]===undefined)r[12].v=(+r[10].v||0)-(+r[11].v||0)});
  const total=['TOTAL','Task count summary',...HEAD.slice(2).map((_,i)=>+rows.reduce((s,r)=>s+(+r[i+2].v||0),0).toFixed(2))];
- const src={};for(const t of list){const o=src[t.source+'|'+t.cat]||=[t.source,t.cat,0,0,...METRICS.map(()=>0)];o[2]++;if(t.ok)o[3]++;t.m.forEach((v,i)=>o[4+i]=+(o[4+i]+v).toFixed(2))}
- return{rows,total,a,b,src:Object.values(src)}}
+ const src={};for(const t of list){if(SPEC[t.cat])continue;const o=src[t.source+'|'+t.cat]||=[t.source,t.cat,0,0,...METRICS.map(()=>0)];o[2]++;if(t.ok)o[3]++;t.m.forEach((v,i)=>o[4+i]=+(o[4+i]+v).toFixed(2))}
+ return{rows,total,a,b,src:[...Object.entries(fromSheet).map(([n,v])=>[n,n,v[8],v[9],...v.slice(0,8)]),...Object.values(src)]}}
 const fmt=(v,c,n)=>typeof v!=='number'?v:!v&&!n?'':c===8?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):String(v);
 function reportPage(){const{rows,total,a,b,src}=reportData(),adm=role==='admin';report=[HEAD,...rows.map(r=>r.map(x=>x.v)),total];
  const ed=(id,v,raw=v)=>adm?`<span contenteditable data-c="${esc(id)}" data-raw="${esc(raw)}" style="display:block;min-height:14px;${cfg.cells?.[id]!==undefined?'background:#ffd58a':''}">${esc(v)}</span>`:esc(v);
@@ -94,7 +109,7 @@ function reportPage(){const{rows,total,a,b,src}=reportData(),adm=role==='admin';
  <div class="info"><span><b>Reporting ${period==='month'?'Month':period==='week'?'Week':'Period'}:</b> <u>${period==='all'?'All':a+' to '+b}</u></span><span><b>Prepared by:</b> ${txt('by',me.email)}</span></div>
  <table><tr><th class="bar" colspan="13">TASK SUMMARY</th></tr><tr>${HEAD.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map((x,c)=>`<td ${c===1?'style="min-width:240px"':''}>${ed(x.id,fmt(x.v,c,+r[10].v),x.raw)}</td>`).join('')}</tr>`).join('')}<tr class="tot">${total.map((v,c)=>`<td>${esc(fmt(v,c,1))}</td>`).join('')}</tr></table>
  <p class="bar" style="text-align:center">REMARKS / DATA VALIDATION</p><div class="rem">${txt('rem|'+a,'')}</div>
- <p style="display:flex;justify-content:space-between"><span>Prepared by: ${esc(cfg.cells?.by??me.email)}</span><span>Checked by: __________</span><span>Approved by: __________</span></p></div></div><details class="no"><summary>Check figures by source sheet</summary>${table(['Sheet','Report row','Tasks','Completed',...METRICS.map(x=>x[0])],src)}</details>`}
+ <p style="display:flex;justify-content:space-between"><span>Prepared by: ${esc(cfg.cells?.by??me.email)}</span><span>Checked by: __________</span><span>Approved by: __________</span></p></div></div>${warn.length?`<p class="no" style="color:#c0392b">${[...new Set(warn)].map(esc).join('<br>')}</p>`:''}<details class="no"><summary>Check figures by source sheet</summary>${table(['Sheet','Report row','Tasks','Completed',...METRICS.map(x=>x[0])],src)}</details>`}
 let open=false,pick=false,ui={},shown=[];
 const st=()=>ui[view]||={f:{},sort:null,g:'',v:'',p:false};
 function sheetRows(s,has){const u=st();let r=Object.entries(data[s.id]||{}).sort((a,b)=>b[0].localeCompare(a[0])).filter(([,x])=>has(x.c)&&Object.entries(u.f).every(([i,q])=>String(x.c[i]??'').toLowerCase().includes(q.toLowerCase())));
