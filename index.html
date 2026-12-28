@@ -71,14 +71,16 @@ const ck=(on,attr,label)=>`<label><input type="checkbox" ${on?'checked':''} ${at
 const FIB=/fib\w* .*met|fib\w* met|cable length/,SPEC={
  'FTTH':{date:/arrival date/,col:[FIB,0,0,/pole/,0,0,/lmt cost/,['n',/request no/],['n',/request no/],['n',/request no/]]},
  'Building Network':{date:/request\w* date/,col:[FIB,0,0,/pole/,0,0,/lmt cost/,/capacity/,['n',/project type/],['n',/complet\w* date/]]},
- 'Damage':{date:/lmt prep\w* date/,col:[/fiber/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost|total cost/,/affected cust/,['n',/lmt prep\w* date/],['n',/lmt prep\w* date/]]}};
+ 'Damage':{date:/lmt prep\w* date/,col:[/fiber/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost|total cost/,/affected cust/,['n',/lmt prep\w* date/],['n',/lmt prep\w* date/]]},
+ 'Relocation':{sheet:/^(reloaction|relocation)$/i,date:/^date$|reloc\w* date/,col:[/fiber.*met/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost/,0,['n',/customer ?name/],['n',/customer ?name/]]},
+ 'Tailored':{sheet:/^tailored/i,date:/date/,col:[/ofc met|fiber.*met/,0,0,0,0,0,0,0,['n',/cust_name|customer ?name/],['s',/^status/]]}};
 let warn=[];
-function spec(n,a,b){const d=SPEC[n];if(!d)return null;const sh=sheets.find(x=>x.name.trim().toLowerCase()===n.toLowerCase());
+function spec(n,a,b){const d=SPEC[n];if(!d)return null;const sh=sheets.find(x=>d.sheet?d.sheet.test(x.name.trim()):x.name.trim().toLowerCase()===n.toLowerCase());
  if(!sh){warn.push(`Sheet "${n}" not found`);return Array(11).fill(0)}
  const col=re=>{const i=find(sh.headers,re);if(i<0)warn.push(`${n}: no column matching ${re.source}`);return i},di=col(d.date);
  const rows=Object.entries(data[sh.id]||{}).filter(([id,r])=>{if(off(sh.id+'/'+id))return false;if(period==='all')return true;const x=iso(r.c[di]);return x>=a&&x<=b}).map(x=>x[1].c);
- const v=d.col.map(f=>{if(!f)return 0;const count=Array.isArray(f),i=col(count?f[1]:f);if(i<0)return 0;
-  return+rows.reduce((t,c)=>t+(count?(String(c[i]??'').trim()?1:0):parseFloat(String(c[i]??'').replace(/,/g,''))||0),0).toFixed(2)});
+ const v=d.col.map(f=>{if(!f)return 0;const count=Array.isArray(f),done=count&&f[0]==='s',i=col(count?f[1]:f);if(i<0)return 0;
+  return+rows.reduce((t,c)=>t+(done?(/^compl/i.test(String(c[i]??'').trim())?1:0):count?(String(c[i]??'').trim()?1:0):parseFloat(String(c[i]??'').replace(/,/g,''))||0),0).toFixed(2)});
  return[...v,v[8]-v[9]]}
 function reportData(){warn=[];const[a,b]=range();
  const inR=d=>d&&d>=a&&d<=b;
