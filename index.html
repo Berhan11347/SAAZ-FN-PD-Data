@@ -13,11 +13,19 @@ dialog{background:var(--bg);color:var(--fg);width:min(520px,90vw)}dialog label{d
 .rp tr:nth-child(odd) td{background:#eaf3df}.bar,.rp tr.tot td,.rp th.bar{background:#4e8a12;color:#fff;font-weight:700}.top{display:flex;justify-content:space-between;font-size:20px;font-weight:700}.top .bar{padding:4px 40px;flex:0 0 62%;text-align:center}.band{background:#8bc34a;color:#fff;text-align:right;font:italic 700 12px serif;padding:2px 8px}.info{display:flex;justify-content:space-between;background:#eaf3df;padding:2px 6px;border-bottom:1px solid #b8cca4}.info span{display:flex;gap:4px}.rem{background:#fce4d6;min-height:36px;padding:6px;border:1px solid #ccc}
 details{margin:6px 0}details label{display:inline-block;margin:3px 10px 3px 0}.login{max-width:340px;margin:8vh auto;padding:32px;border-radius:20px;box-shadow:0 12px 40px #0004;border-top:6px solid var(--g);text-align:center}.login input,.login button{width:100%;box-sizing:border-box;margin:6px 0;padding:12px;border-radius:10px}.login img,.top img{max-height:56px;max-width:220px}
 @page{size:landscape;margin:8mm}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.w{overflow:visible}main{padding:0}}
+
+:root[data-theme=light]{--bg:#fff;--fg:#1b2118;--l:#ccd5c4;color-scheme:light}:root[data-theme=dark]{--bg:#141812;--fg:#e8eee2;--l:#3a4432;color-scheme:dark}
+header img{height:40px;background:#fff;padding:3px 6px;border-radius:6px}
+.rp table{border-collapse:separate;border-spacing:0}.rp table tr:nth-child(1) th{position:sticky;top:0;height:18px;z-index:2}.rp table tr:nth-child(2) th{position:sticky;top:25px;z-index:2}
+@media print{.rp table th{position:static!important}}
 </style>
-<header><h1>SAAZ FN Planning &amp; Design</h1><span id="who"></span><button id="inst" hidden>Install app</button><button id="out" hidden>Sign out</button></header>
+<header><img src="logo.png" alt="ethio telecom" onerror="this.remove()"><h1>SAAZ FN Planning &amp; Design</h1><span id="who"></span><button id="theme">🌓 Dark / Light</button><button id="inst" hidden>Install app</button><button id="out" hidden>Sign out</button></header>
 <nav id="nav"></nav><main id="main">Loading…</main><dialog id="dlg"></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>addEventListener('beforeinstallprompt',e=>{e.preventDefault();const b=document.getElementById('inst');b.hidden=false;b.onclick=()=>{e.prompt();b.hidden=true}})</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>const R=document.documentElement;try{const t=localStorage.getItem('theme');if(t)R.dataset.theme=t}catch{}
+document.getElementById('theme').onclick=()=>{const d=R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;R.dataset.theme=d?'light':'dark';try{localStorage.setItem('theme',R.dataset.theme)}catch{}}</script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -73,13 +81,14 @@ const FIB=/fib\w* .*met|fib\w* met|cable length/,SPEC={
  'Building Network':{date:/request\w* date/,col:[FIB,0,0,/pole/,0,0,/lmt cost/,/capacity/,['n',/project type/],['n',/complet\w* date/]]},
  'Damage':{date:/lmt prep\w* date/,col:[/fiber/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost|total cost/,/affected cust/,['n',/lmt prep\w* date/],['n',/lmt prep\w* date/]]},
  'Relocation':{sheet:/^(reloaction|relocation)$/i,date:/^date$|reloc\w* date/,col:[/fiber.*met/,/copper.*met/,/pair/,/pole/,0,0,/lmt cost/,0,['n',/customer ?name/],['n',/customer ?name/]]},
- 'Tailored':{sheet:/^tailored/i,date:/date/,col:[/ofc met|fiber.*met/,0,0,0,0,0,0,0,['n',/cust_name|customer ?name/],['s',/^status/]]}};
+ 'Tailored':{sheet:/^tailored$/i,date:/request\w* date/,col:[/fiber.*met/,0,0,/pole/,0,0,/lmt cost/,0,['r'],['n',/complet\w* date/]]}};
 let warn=[];
 function spec(n,a,b){const d=SPEC[n];if(!d)return null;const sh=sheets.find(x=>d.sheet?d.sheet.test(x.name.trim()):x.name.trim().toLowerCase()===n.toLowerCase());
  if(!sh){warn.push(`Sheet "${n}" not found`);return Array(11).fill(0)}
  const col=re=>{const i=find(sh.headers,re);if(i<0)warn.push(`${n}: no column matching ${re.source}`);return i},di=col(d.date);
  const rows=Object.entries(data[sh.id]||{}).filter(([id,r])=>{if(off(sh.id+'/'+id))return false;if(period==='all')return true;const x=iso(r.c[di]);return x>=a&&x<=b}).map(x=>x[1].c);
- const v=d.col.map(f=>{if(!f)return 0;const count=Array.isArray(f),done=count&&f[0]==='s',i=col(count?f[1]:f);if(i<0)return 0;
+ const v=d.col.map(f=>{if(!f)return 0;if(f&&f[0]==='r')return rows.filter(c=>c.some(x=>String(x??'').trim())).length;
+  const count=Array.isArray(f),done=count&&f[0]==='s',i=col(count?f[1]:f);if(i<0)return 0;
   return+rows.reduce((t,c)=>t+(done?(/^compl/i.test(String(c[i]??'').trim())?1:0):count?(String(c[i]??'').trim()?1:0):parseFloat(String(c[i]??'').replace(/,/g,''))||0),0).toFixed(2)});
  return[...v,v[8]-v[9]]}
 function reportData(){warn=[];const[a,b]=range();
@@ -147,6 +156,23 @@ function tempAction(id){const p=$('.rp'),tot=p.querySelector('tr.tot'),body=[...
  else if(id==='tdel'){if(body.includes(lastTr))lastTr.remove();else alert('Click inside a task row first.')}
  else if(id==='tsum'){for(let c=2;c<13;c++)tot.cells[c].textContent=+body.reduce((a,r)=>a+num(r.cells[c]),0).toFixed(2)}
  else if(id==='txl'){const a=[...p.children].flatMap(e=>e.tagName==='TABLE'?[...e.rows].map(r=>[...r.cells].map(c=>c.innerText.trim())):e.innerText.split('\n').filter(Boolean).map(x=>[x]));const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(a),'Report');XLSX.writeFile(w,'SAAZ_custom_report.xlsx')}}
+async function exportRp(){const p=$('.rp'),wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Report',{pageSetup:{orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0}});
+ ws.columns=[18,48,12,10,10,10,9,11,16,11,12,12,12].map(width=>({width}));
+ const fill=c=>({type:'pattern',pattern:'solid',fgColor:{argb:'FF'+c}}),thin={style:'thin',color:{argb:'FFB8CCA4'}};
+ const paint=(c,bg,fg='111111',bold=false)=>{c.fill=fill(bg);c.font={color:{argb:'FF'+fg},bold};c.border={top:thin,left:thin,bottom:thin,right:thin};c.alignment={vertical:'middle',wrapText:true}};
+ const line=(text,bg,fg,bold,h,align)=>{const r=ws.addRow([text]);ws.mergeCells(r.number,1,r.number,13);paint(r.getCell(1),bg,fg,bold);if(align)r.getCell(1).alignment={horizontal:align,vertical:'middle',wrapText:true};if(h)r.height=h;return r};
+ const top=ws.addRow([]);top.height=42;ws.mergeCells(1,3,1,13);const title=top.getCell(3);title.value='SAAZ FN P & D WEEKLY / Monthly PERFORMANCE REPORT';paint(title,'4E8A12','FFFFFF',true);title.font.size=16;title.alignment={horizontal:'center',vertical:'middle'};
+ try{const x=await fetch('logo.png');if(x.ok){const id=wb.addImage({buffer:await x.arrayBuffer(),extension:'png'});ws.addImage(id,{tl:{col:0.1,row:0.05},ext:{width:200,height:50}})}}catch{}
+ line('Bringing new possibilities','8BC34A','FFFFFF',true,0,'right');
+ p.querySelectorAll('.info').forEach(e=>line([...e.children].map(x=>x.innerText.trim()).join('          '),'EAF3DF'));
+ let head=0;[...p.querySelector('table').rows].forEach((tr,n)=>{const cells=[...tr.cells].map(td=>{const t=td.innerText.trim();return n>1&&/^-?[\d,]+(\.\d+)?$/.test(t)?Number(t.replace(/,/g,'')):t});
+  if(cells.length===1){line(cells[0],'4E8A12','FFFFFF',true,0,'center');return}
+  const r=ws.addRow(cells),isHead=!!tr.querySelector('th'),tot=tr.classList.contains('tot');if(isHead){head=r.number;r.height=32}
+  for(let c=1;c<=13;c++){const x=r.getCell(c);paint(x,isHead?'1D1D1D':tot?'4E8A12':n%2?'FFFFFF':'EAF3DF',isHead||tot?'FFFFFF':'111111',isHead||tot||c===1);if(c===9)x.numFmt='#,##0.00'}});
+ line('REMARKS / DATA VALIDATION','4E8A12','FFFFFF',true,0,'center');line(p.querySelector('.rem').innerText.trim(),'FCE4D6','111111',false,36);
+ ws.addRow([]);ws.addRow([p.lastElementChild.children[0]?.innerText||'Prepared by:','','','','','','','','Checked by: ______','','','Approved by: ______']);
+ if(head){ws.views=[{state:'frozen',ySplit:head}];ws.pageSetup.printTitlesRow=head+':'+head}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await wb.xlsx.writeBuffer()]));a.download=`SAAZ_Report_${period}_${day(new Date())}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function render(){if(temp&&view==='Report'&&$('.rp')?.isContentEditable)return;
  const tabs=['Report','Task Status',...sheets.map(s=>s.name),...(role==='admin'?['Users','Import']:[])];
  $('#nav').innerHTML=tabs.map(t=>`<button data-v="${esc(t)}" class="${t===view?'p':''}">${esc(t)}</button>`).join('');
@@ -216,14 +242,14 @@ document.addEventListener('click',async e=>{const t=e.target,s=sheets.find(x=>x.
  if(t.id==='rst'){if(confirm('Remove all typed values and formulas?')){cfg.cells={};saveCfg()}return}
  if(t.id==='incl'){cfg.off=[];saveCfg();return}
  if(t.tagName==='SUMMARY'){const d=t.parentNode;if(d.id==='pk')pick=!d.open;else open=!d.open;return}
- if(temp){if(t.closest('.rp'))lastTr=t.closest('tr');if(t.id==='tend'){temp=false;$('#main').innerHTML='';render();return}if(/^t(add|del|sum|xl)$/.test(t.id)){tempAction(t.id);return}}
+ if(temp){if(t.closest('.rp'))lastTr=t.closest('tr');if(t.id==='tend'){temp=false;$('#main').innerHTML='';render();return}if(t.id==='txl'){exportRp().catch(x=>alert(x.message));return}if(/^t(add|del|sum)$/.test(t.id)){tempAction(t.id);return}}
  if(t.id==='tmp'){startTemp();return}
  const pk=t.closest('[data-k]');if(pk){sel=pk.dataset.k?{k:pk.dataset.k,x:pk.dataset.x,y:pk.dataset.y}:null;q='';render();$('#res')?.scrollIntoView();return}
  if(t.dataset.v){temp=false;$('#main').innerHTML='';view=t.dataset.v;q='';render()}
  else if(t.id==='out')A.signOut(auth);
  else if(t.id==='add')form(s);
  else if(t.id==='pr')print();
- else if(t.id==='xl'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(report),'Report');XLSX.writeFile(wb,`SAAZ_${period}_${anchor}.xlsx`)}
+ else if(t.id==='xl')exportRp().catch(x=>alert(x.message));
  else if(s&&canEdit()&&t.closest('tr[data-id]'))form(s,t.closest('tr').dataset.id);
  else if(t.dataset.a){const em=toId($('#em').value),pw=$('#pw').value;
   try{if(t.dataset.a==='in')await A.signInWithEmailAndPassword(auth,em,pw);
